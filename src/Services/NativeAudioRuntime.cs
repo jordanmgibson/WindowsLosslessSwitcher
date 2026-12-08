@@ -41,6 +41,8 @@ internal sealed class NativeAudioRuntime : IAsyncDisposable, INativeBoundaryBack
     private long _activityGeneration;
     private string? _deferredReason;
     private (ulong Epoch, int Rate)? _displayedSource;
+    private ulong _sourceObservedTick;
+    private ulong _sourceUiAt;
     private string? _journalPath;
 
     private sealed record Scope(ulong Nonce, uint Pid, ulong Created);
@@ -135,13 +137,14 @@ internal sealed class NativeAudioRuntime : IAsyncDisposable, INativeBoundaryBack
             if (scope.Nonce == 0 || !NativeEndpointAccess.IsCurrentProcessIdentity(scope.Pid, scope.Created))
                 throw new InvalidDataException("Native process lifetime could not be verified.");
             lock (_sync) { _scope = scope; _prepared = null; _held = null; _lastHeld = null;
+                _displayedSource = null; _sourceObservedTick = 0; _sourceUiAt = 0;
                 _queueEpoch = root.TryGetProperty("queue_epoch", out var epoch) ? epoch.GetUInt64() : 0;
                 _controlHeldMs = 0; _controlHeldQpc = 0; }
             Report("Native observer ready; waiting for a verified Apple audio route.");
         }
         else if (kind == "unavailable" || kind == "stopped")
         {
-            lock (_sync) { _scope = null; _prepared = null; _held = null; }
+            lock (_sync) { _scope = null; _prepared = null; _held = null; _displayedSource = null; _sourceObservedTick = 0; }
             Report("Native observation unavailable; output unchanged.");
         }
         else if (kind == "frame")
@@ -171,9 +174,15 @@ internal sealed class NativeAudioRuntime : IAsyncDisposable, INativeBoundaryBack
                     _controlHeldQpc = control.GetProperty("held_since_qpc_us").GetUInt64();
                 }
                 if (_held is null && epoch != 0 && f.GetProperty("source_hz").ValueKind == JsonValueKind.Number &&
-                    f.GetProperty("source_hz").TryGetInt32(out var rate) &&
-                    _displayedSource != (epoch, rate))
-                { _displayedSource = (epoch, rate); sourceRate = rate; observedRoute = _prepared; }
+                    f.GetProperty("source_hz").TryGetInt32(out var rate))
+                {
+                    _sourceObservedTick = tick;
+                    if (_displayedSource != (epoch, rate) || now - _sourceUiAt >= 500)
+                    {
+                        _displayedSource = (epoch, rate); _sourceUiAt = now;
+                        sourceRate = rate; observedRoute = _prepared;
+                    }
+                }
             }
             if (sourceRate is { } hz)
                 _coordinator.PublishNativeStatus(new SwitchingStatus($"Native queue: {hz / 1000.0:0.###} kHz",
@@ -449,7 +458,16 @@ internal sealed class NativeAudioRuntime : IAsyncDisposable, INativeBoundaryBack
     private void Report(string note)
     {
         _logger.Info(note);
-        _coordinator.PublishNativeStatus(new("Native boundary backend", null, _coordinator.NativeDisplayTrack, null, null, note));
+        int? source = null;
+        lock (_sync)
+        {
+            var now = unchecked((ulong)Environment.TickCount64);
+            if (_scope is not null && _held is null && _displayedSource is { } reading &&
+                reading.Epoch == _queueEpoch && _sourceObservedTick <= now && now - _sourceObservedTick <= 1500)
+                source = reading.Rate;
+        }
+        _coordinator.PublishNativeStatus(new("Native boundary backend", null, _coordinator.NativeDisplayTrack, null, null, note)
+            { NativeQueueRateHz = source });
     }
 
     public async ValueTask DisposeAsync()
