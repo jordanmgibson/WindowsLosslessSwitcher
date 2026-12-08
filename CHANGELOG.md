@@ -7,31 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.8] - 2026-12-07
+
+Thanks to [@ShannoonRuaaa](https://github.com/ShannoonRuaaa) for intro replay,
+native format corrections, the catalog-matching and pinned-DAC fixes, and the
+charcoal interface refresh in this release
+([#9](https://github.com/jordanmgibson/WindowsLosslessSwitcher/pull/9)).
+
 ### Added
 
-- Isolated WPF verification for settings bindings, compact layouts, keyboard-focus
-  resource resolution, and light/dark/contrast palettes, included in CI.
-- Per-recording native format corrections that override web catalog/cache results
-  for the matching title, artist, and album, with save/apply and removal controls.
 - Optional intro replay after a live format change, with recording and timeline
-  confirmation before using Apple Music's seek or Previous controls.
+  confirmation before using Apple Music's seek or Previous controls (#9).
+- Per-recording native format corrections that override web catalog/cache results
+  for the matching title, artist, and album, with save/apply and removal controls (#9).
+- Isolated WPF verification for settings bindings, compact layouts, keyboard-focus
+  resource resolution, and light/dark/contrast palettes, included in CI (#9).
 
 ### Fixed
 
-- Local-file matching now uses the selected output device's capabilities, including
-  a pinned DAC, instead of assuming the Windows default device is the target.
-- Known same-format cache/native/local results no longer mute or restart playback (#2).
-- Undetermined-rate fallback keeps the current device format and is labelled honestly (#3/#4).
+- Known same-format cache/native/local results no longer mute or restart playback (#2, #9).
+- Undetermined-rate fallback keeps the current device format and is labelled honestly (#3, #4, #9).
 - Catalog matching recognizes the verified 苺りなはむ/ICHIGORINAHAMU artist credit,
   compares reordered full credits, and checks album-specific candidates before
-  accepting another edition. Old matching-cache entries are invalidated (#3/#4).
+  accepting another edition. Old matching-cache entries are invalidated (#3, #4, #9).
+- Local-file matching now uses the selected output device's capabilities, including
+  a pinned DAC, instead of assuming the Windows default device is the target (#9).
 - Keep intro-replay preparation muted before lookup and across inherited pauses,
-  preventing an audible preview followed by a deliberate restart.
+  preventing an audible preview followed by a deliberate restart (#9).
 - With intro replay off, keep playback audible during format lookup and unchanged-format transitions;
-  defer device changes while paused and release coordinator-owned pauses on shutdown.
+  defer device changes while paused and release coordinator-owned pauses on shutdown (#9).
 - Sample audio-session activity and peak together and check fast endpoint changes
-  earlier while retaining the existing slow-driver verification budget.
-
+  earlier while retaining the existing slow-driver verification budget (#9).
+- Playback that stays silent after a recovery attempt is no longer reported as
+  recovered. Apple Music briefly reports Paused right after the app's own play
+  command; that was mistaken for the user pausing, so a silent track was left
+  playing with no skip. A pause now only counts as the user's when it holds (#11).
 - A track Apple Music never started is now retried once in place (pause,
   longer settle, play) before the app skips it, so songs that just needed a
   second attempt are kept instead of lost. Genuinely unplayable tracks still
@@ -55,10 +65,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Replace the purple interface palette with neutral charcoal surfaces and restrained
-  red active controls, including matching light-mode accents and neutral artwork placeholders.
+  red active controls, including matching light-mode accents and neutral artwork placeholders (#9).
 - Refresh Windows controls with system typography, readable labels, wrapping settings
-  rows, system appearance/contrast support, and a resizable Settings window.
-- Ctrl+, opens Settings; reopening the app activates its existing main window.
+  rows, system appearance/contrast support, and a resizable Settings window (#9).
+- Ctrl+, opens Settings; reopening the app activates its existing main window (#9).
 - The tray flyout's track title and artist line scroll (marquee) when they
   are too long to fit, instead of being cut off with an ellipsis.
 - Local files no longer hit the Apple Music catalog on every play. A track
