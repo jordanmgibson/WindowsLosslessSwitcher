@@ -16,6 +16,10 @@ public sealed class FormatCacheStore
     // or manifest format selection changes in a way that can alter a cached result.
     internal const int CatalogResolverVersion = 3;
 
+    // Older builds could cache transient search failures as durable no-matches. Invalidate only
+    // those negative entries, preserving the positive formats from the same cache document.
+    private const int NoMatchResolverVersion = 1;
+
     // The whole document is rewritten and fsynced on every store, and Store runs on the
     // track-processing path, so the file must stay bounded. Oldest-verified entries are evicted
     // first: they are the ones a future hit would re-verify anyway.
@@ -331,7 +335,7 @@ public sealed class FormatCacheStore
             }
             else
             {
-                var entries = ValidateEntries(document.Entries, out var skipped);
+                var entries = ValidateEntries(document.Entries, document.NoMatchResolverVersion, out var skipped);
                 if (skipped > 0)
                 {
                     TryLogWarning($"Catalog format cache skipped {skipped} invalid entr{(skipped == 1 ? "y" : "ies")}; {entries.Count} kept.");
@@ -376,7 +380,7 @@ public sealed class FormatCacheStore
 
             SweepOrphanedTemporaryFiles(directory);
 
-            var document = new FormatCacheDocument(SchemaVersion, CatalogResolverVersion, entries);
+            var document = new FormatCacheDocument(SchemaVersion, CatalogResolverVersion, entries, NoMatchResolverVersion);
             using (var stream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 JsonSerializer.Serialize(stream, document, JsonOptions);
@@ -457,6 +461,7 @@ public sealed class FormatCacheStore
     // hand-edited entry should not throw away every other valid cached format.
     private static Dictionary<string, FormatCacheEntry> ValidateEntries(
         Dictionary<string, FormatCacheEntry>? persistedEntries,
+        int noMatchResolverVersion,
         out int skipped)
     {
         skipped = 0;
@@ -474,6 +479,7 @@ public sealed class FormatCacheStore
             if (string.IsNullOrWhiteSpace(pair.Key) ||
                 entry is null ||
                 !string.Equals(pair.Key, entry.UniqueKey, StringComparison.Ordinal) ||
+                (entry.NoMatch && noMatchResolverVersion != NoMatchResolverVersion) ||
                 (!entry.NoMatch && (entry.SampleRateHz <= 0 || entry.BitDepth <= 0)) ||
                 !Enum.IsDefined(entry.Confidence) ||
                 string.IsNullOrWhiteSpace(entry.Description) ||
@@ -515,5 +521,6 @@ public sealed class FormatCacheStore
     private sealed record FormatCacheDocument(
         int SchemaVersion,
         int CatalogResolverVersion,
-        Dictionary<string, FormatCacheEntry> Entries);
+        Dictionary<string, FormatCacheEntry> Entries,
+        int NoMatchResolverVersion = 0);
 }
