@@ -113,7 +113,7 @@
               </ItemsControl.ItemTemplate>
             </ItemsControl>
             <TextBlock Text="{Binding AllowedFormatsNoteText}" TextWrapping="Wrap" Foreground="{DynamicResource Nocturne.Brush.Text55}" FontSize="{StaticResource Nocturne.FontSize.Small}" />
-          <controls:SettingsRow Header="Fallback when the exact rate is unsupported" Description="Prefer an available half-rate to an unrelated rate. Supported native rates are always used first.">
+          <controls:SettingsRow Header="Fallback when the exact rate is unsupported" Description="Prefer the highest available integer divisor (for example, 176.4 to 44.1 kHz) to an unrelated rate. Supported native rates are always used first.">
           <ToggleButton IsChecked="{Binding PreferClosestSampleRateMultiple}" AutomationProperties.Name="Prefer a related sample rate" Style="{StaticResource Nocturne.ToggleSwitch}" />
         </controls:SettingsRow></StackPanel>
         </Border>

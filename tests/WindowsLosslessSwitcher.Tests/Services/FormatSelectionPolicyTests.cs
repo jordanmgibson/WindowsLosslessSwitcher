@@ -6,6 +6,53 @@ namespace WindowsLosslessSwitcher.Tests.Services;
 
 public sealed class FormatSelectionPolicyTests
 {
+    [Theory]
+    [InlineData(176400, 44100, 96000)]
+    [InlineData(192000, 48000, 88200)]
+    [InlineData(144000, 48000, 96000)]
+    [InlineData(352800, 88200, 96000)]
+    [InlineData(384000, 96000, 88200)]
+    public void SelectBest_RelatedRatePreference_UsesHighestAvailableIntegerDivisor(int source, int related, int unrelated)
+    {
+        // Half the source is unavailable; a smaller integer divisor still
+        // satisfies the opt-in preference over an unrelated, nearer rate.
+        var selected = FormatSelectionPolicy.SelectBest(
+            CreateRequested(source, 24), null,
+            [new(32000, 24, 2), new(related, 24, 2), new(unrelated, 24, 2)],
+            true, 24, true);
+
+        Assert.Equal(new AudioFormatCandidate(related, 24, 2), selected);
+    }
+
+    [Fact]
+    public void SelectBest_RelatedRatePreference_KeepsExactRateFirst()
+    {
+        var selected = FormatSelectionPolicy.SelectBest(
+            CreateRequested(176400, 24), null,
+            [new(44100, 24, 2), new(88200, 24, 2), new(176400, 24, 2)],
+            true, 24, true);
+        Assert.Equal(new AudioFormatCandidate(176400, 24, 2), selected);
+    }
+
+    [Fact]
+    public void SelectBest_RelatedRatePreference_RespectsRateAndDepthLists()
+    {
+        var selected = FormatSelectionPolicy.SelectBest(
+            CreateRequested(192000, 24), null,
+            [new(48000, 24, 2), new(96000, 16, 2), new(192000, 24, 2)],
+            true, 24, true, [48000, 96000], [24]);
+        Assert.Equal(new AudioFormatCandidate(48000, 24, 2), selected);
+    }
+
+    [Fact]
+    public void SelectBest_RelatedRatePreference_NoDivisorKeepsNearestFallback()
+    {
+        var selected = FormatSelectionPolicy.SelectBest(
+            CreateRequested(88200, 24), null,
+            [new(48000, 24, 2), new(96000, 24, 2)], true, 24, true);
+        Assert.Equal(new AudioFormatCandidate(96000, 24, 2), selected);
+    }
+
     [Fact]
     public void SelectBest_24BitTrackWith24BitSupport_Selects24Bit()
     {
