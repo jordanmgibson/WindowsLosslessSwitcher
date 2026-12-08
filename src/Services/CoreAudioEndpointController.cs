@@ -32,6 +32,14 @@ public sealed class CoreAudioEndpointController : IAudioEndpointController
     private readonly Dictionary<string, string> _lastProbeDiagnostics = new(StringComparer.Ordinal);
     private readonly Dictionary<string, EndpointFormatKind> _lastSuccessfulKinds = new(StringComparer.Ordinal);
 
+    // The boundary path must never launch a device probe while AudioQueueStart is held.
+    internal IReadOnlyList<EndpointFormatDescriptor> GetNativeCachedDescriptors(string deviceId)
+    {
+        lock (_supportedFormatsSync)
+            return _supportedFormatsCache.TryGetValue(deviceId, out var descriptors)
+                ? descriptors.ToArray() : [];
+    }
+
     public IReadOnlyList<AudioDeviceInfo> GetRenderDevices()
     {
         try

@@ -26,6 +26,25 @@ The app lives in the system tray and stays out of the way. It is an independent 
 - Tray-first UI with current format display, diagnostics export, and update checks
 - Installer with in-app updates, or a portable package if you prefer no installer
 
+### Experimental native queue backend (x64)
+
+A source-built native observer can read the starting Apple audio queue's sample rate and
+hold its start briefly while Windows applies that rate. This avoids a catalog lookup and
+the ordinary active-stream/rebuild path. Launch `WindowsLosslessSwitcher.exe --native-audio`
+to opt in for that process. The default backend and ARM64 packages are unchanged.
+
+Native mode is deliberately conservative: unknown Apple builds, ambiguous routes, unsupported
+formats, expired holds and unresolved recovery journals leave the output alone. It preserves
+the existing device precision, encoding and channel layout and changes the mix format's rate
+without changing its other fields. Exact rates take priority; supported integer-divisor
+fallback is labeled **converted**, not lossless. Source depth remains unknown.
+
+This is an experimental integration, not a measured guarantee of bit-perfect delivery or
+sub-200 ms audible gaps. Native mode disables the ordinary automatic writer and transport
+recovery for its lifetime; it does not silently fall back to catalog guesses. Relaunch normally
+to use the standard backend. Stop other format matchers before using native mode.
+See [native integration and build notes](native/INTEGRATION.md).
+
 ### Replaying an intro after a format change
 
 Under **Settings > Switching**, **Replay the intro after a format change** mutes pending preparation and restarts the same recording at 0:00 after a live device-format change. It defaults to on; turn it off to keep format lookup audible and retain the current timeline position. Immediately available matching formats are neither muted nor restarted. A first network lookup can still have a preparation gap with replay enabled. Format changes detected while paused wait until playback resumes.

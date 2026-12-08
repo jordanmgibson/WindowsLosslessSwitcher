@@ -67,4 +67,14 @@
     <Resource Include="Assets\Fonts\Inter-Medium.ttf" />
     <None Include="Assets\Fonts\Inter-LICENSE.txt" />
   </ItemGroup>
+
+  <!-- Built from source before publishing x64. Native mode is never offered on ARM64.
+       Ordinary .NET builds do not require Rust or a prebuilt private helper. -->
+  <ItemGroup Condition="'$(RuntimeIdentifier)' != 'win-arm64' And Exists('../native/artifacts/manifest.json')">
+    <Content Include="../native/artifacts/wls-native-broker.exe;../native/artifacts/apple_source_bridge.dll;../native/artifacts/manifest.json">
+      <Link>native/%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
 </Project>

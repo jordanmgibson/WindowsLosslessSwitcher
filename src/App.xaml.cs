@@ -42,6 +42,8 @@ public partial class App : Application
         _appUpdater = new AppUpdater(_logger);
     }
 
+    private NativeAudioRuntime? _nativeAudioRuntime;
+
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
@@ -49,6 +51,7 @@ public partial class App : Application
         SystemParameters.StaticPropertyChanged += OnSystemAppearanceChanged;
         Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
         var launchMinimized = e.Args.Any(arg => string.Equals(arg, "--minimized", StringComparison.OrdinalIgnoreCase));
+        var nativeBoundaryMode = e.Args.Any(arg => string.Equals(arg, "--native-audio", StringComparison.OrdinalIgnoreCase));
 
         if (!_instanceGuard.TryAcquire())
         {
@@ -154,7 +157,8 @@ public partial class App : Application
             _logger,
             new AppleMusicProcessController(_logger),
             formatCacheStore,
-            catalogResolverForCacheVerification);
+            catalogResolverForCacheVerification,
+            nativeBoundaryMode);
         _coordinator.StatusChanged += OnCoordinatorStatusChanged;
         _coordinator.FormatCacheUpdated += OnFormatCacheUpdated;
 
@@ -170,6 +174,11 @@ public partial class App : Application
         UpdateFormatCacheStatus();
         await _appUpdater.InitializeAsync(CancellationToken.None);
         await _coordinator.StartAsync(_settings, CancellationToken.None);
+        if (nativeBoundaryMode)
+        {
+            _nativeAudioRuntime = new NativeAudioRuntime(audioEndpointController, _coordinator, _logger);
+            _nativeAudioRuntime.Start();
+        }
         ApplyStartupRegistration();
         _ = CheckForUpdatesAsync(userInitiated: false);
 
@@ -181,6 +190,7 @@ public partial class App : Application
 
     protected override async void OnExit(ExitEventArgs e)
     {
+        if (_nativeAudioRuntime is not null) await _nativeAudioRuntime.DisposeAsync();
         if (_coordinator is not null)
         {
             _coordinator.StatusChanged -= OnCoordinatorStatusChanged;
