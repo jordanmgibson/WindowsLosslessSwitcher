@@ -26,6 +26,36 @@ The app lives in the system tray and stays out of the way. It is an independent 
 - Tray-first UI with current format display, diagnostics export, and update checks
 - Installer with in-app updates, or a portable package if you prefer no installer
 
+### Experimental Apple Music quality controls
+
+Open **Settings > Switching > Apple Music quality preferences** to inspect Apple's
+separate Streaming and Download quality selectors. Open Apple Music's **Settings >
+Playback** first and leave its window visible and unminimized. This adapter currently
+requires exact English control labels, the installed Microsoft Store Apple Music
+package in the current Windows session, and **Lossless audio** enabled before changes.
+Navigation and localized controls are not supported yet.
+
+Choose a tier and preview the change, then select **Apply preview** to change only that
+selector. The worker verifies both raw selector values and the Lossless audio toggle
+afterward. Original and expected settings are flushed to a recovery journal before
+any write. The journal is retained after success; **Restore previous preferences**
+restores the recorded original state and removes it only after verification. To accept
+the verified settings, select **Keep verified changes**; it verifies the expected state
+again and removes the journal without changing Apple's settings. You can then edit the
+other selector independently. Another change is blocked while that journal exists,
+and restoration or acceptance refuses intervening settings or process changes. Do not
+delete recovery evidence to bypass a failed check.
+
+UI Automation runs in a separate child process with a 20-second deadline and bounded
+termination checks. Provider failures, cancellation, ambiguous controls, and timeouts
+retain recovery evidence. Read-only Sound Check, enhancer, crossfade, and Dolby Atmos
+preferences remain unknown when unavailable. These preferences are quality ceilings;
+they do not verify the current recording's encoding, processing, or bit-perfect output,
+and changing Download quality does not replace existing downloads.
+
+The transaction and process-isolation tests cover this port, but the **C# UI Automation
+adapter has not been live-validated against Apple Music**. It remains experimental.
+
 ### Replaying an intro after a format change
 
 Under **Settings > Switching**, **Replay the intro after a format change** mutes pending preparation and restarts the same recording at 0:00 after a live device-format change. It defaults to on; turn it off to keep format lookup audible and retain the current timeline position. Immediately available matching formats are neither muted nor restarted. A first network lookup can still have a preparation gap with replay enabled. Format changes detected while paused wait until playback resumes.

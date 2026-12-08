@@ -1,0 +1,28 @@
+<Window x:Class="WindowsLosslessSwitcher.Views.AppleMusicQualityWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="Apple Music quality" Width="540" Height="610" MinWidth="440" MinHeight="480"
+ Background="{DynamicResource Nocturne.Brush.Ground}" Foreground="{DynamicResource Nocturne.Brush.Text}"
+ FontFamily="Segoe UI" WindowStartupLocation="CenterOwner">
+ <ScrollViewer VerticalScrollBarVisibility="Auto">
+ <StackPanel Margin="24">
+  <TextBlock Text="Apple Music quality" FontSize="24" FontWeight="SemiBold"/>
+  <TextBlock Margin="0,12,0,16" TextWrapping="Wrap" Text="Open Apple Music’s Settings → Playback and leave its window unminimized. These controls currently require English labels and Lossless audio enabled."/>
+  <TextBlock Text="Streaming quality"/>
+  <ComboBox x:Name="StreamingChoice" Margin="0,6,0,8" AutomationProperties.Name="Streaming quality"/>
+  <Button Content="Preview streaming change" Click="PreviewStreaming" HorizontalAlignment="Left" Style="{DynamicResource Nocturne.Button.Ghost}"/>
+  <TextBlock Margin="0,20,0,0" Text="Download quality"/>
+  <ComboBox x:Name="DownloadChoice" Margin="0,6,0,8" AutomationProperties.Name="Download quality"/>
+  <Button Content="Preview download change" Click="PreviewDownload" HorizontalAlignment="Left" Style="{DynamicResource Nocturne.Button.Ghost}"/>
+  <TextBlock x:Name="PreviewText" Margin="0,20,0,12" TextWrapping="Wrap" Text="Read the current preferences, then preview a change. Quality settings are ceilings, not proof of a song’s actual encoding." AutomationProperties.LiveSetting="Polite"/>
+  <WrapPanel>
+   <Button x:Name="ApplyButton" Content="Apply preview" IsEnabled="False" Click="ApplyPreview" Margin="0,0,8,8" Style="{DynamicResource Nocturne.Button.Primary}"/>
+   <Button Content="Read preferences" Click="ReadPreferences" Margin="0,0,8,8" Style="{DynamicResource Nocturne.Button.Ghost}"/>
+   <Button Content="Restore previous preferences" Click="RestorePreferences" Margin="0,0,0,8" Style="{DynamicResource Nocturne.Button.Ghost}"/>
+   <Button Content="Keep verified changes" Click="KeepPreferences" Margin="0,0,0,8" Style="{DynamicResource Nocturne.Button.Ghost}"/>
+  </WrapPanel>
+  <TextBlock x:Name="StateText" Margin="0,12,0,0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+  <TextBlock x:Name="ProcessingText" Margin="0,12,0,0" TextWrapping="Wrap"/>
+ </StackPanel>
+ </ScrollViewer>
+</Window>
