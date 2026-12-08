@@ -171,12 +171,15 @@ public sealed class AppleMusicCatalogResolver : IFormatResolver
         // A cached no-match (typically a local file) skips the whole lookup: searching the
         // catalog on every replay of a track that is known not to be there wastes seconds of
         // resolution time and network traffic. The entry expires so newly published tracks are
-        // eventually found.
+        // eventually found. A future timestamp can survive a clock correction; it is
+        // not a fresh lookup and must not suppress searches until that date arrives.
         var cacheKey = _formatCacheStore is null ? null : FormatCacheKey.Create(_storefront, normalizedTrack);
+        var now = DateTimeOffset.UtcNow;
         if (cacheKey is not null &&
             _formatCacheStore!.TryGet(cacheKey, out var cachedEntry) &&
             cachedEntry is { NoMatch: true } &&
-            DateTimeOffset.UtcNow - cachedEntry.LastVerifiedAtUtc < NoMatchRetryInterval)
+            cachedEntry.LastVerifiedAtUtc <= now &&
+            now - cachedEntry.LastVerifiedAtUtc < NoMatchRetryInterval)
         {
             _logger.Verbose(
                 $"Skipping catalog lookup for {normalizedTrack.UniqueKey}: cached no-match from {cachedEntry.LastVerifiedAtUtc:u}.");

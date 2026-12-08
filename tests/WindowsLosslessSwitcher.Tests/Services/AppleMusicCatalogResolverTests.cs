@@ -283,16 +283,20 @@ public sealed class AppleMusicCatalogResolverTests
         }
     }
 
-    [Fact]
-    public async Task ResolveAsync_ExpiredNoMatch_SearchesAgain()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ResolveAsync_ExpiredOrFutureNoMatch_SearchesAgain(bool futureDated)
     {
         var expiry = DateTimeOffset.UtcNow.AddHours(6).ToUnixTimeSeconds();
         var payload = Base64UrlEncode(JsonSerializer.Serialize(new { exp = expiry }));
         var fakeJwt = $"eyJhbGciOiJFUzI1NiJ9.{payload}.sig";
         var searches = 0;
+        var requests = 0;
 
         Task<string?> SendAsync(HttpRequestMessage request, CancellationToken _)
         {
+            Interlocked.Increment(ref requests);
             var uri = request.RequestUri!;
             if (uri.AbsolutePath.EndsWith("browse", StringComparison.Ordinal))
             {
@@ -319,21 +323,29 @@ public sealed class AppleMusicCatalogResolverTests
             var store = new FormatCacheStore(Path.Combine(directory, "format-cache.json"), logger);
             var resolver = new AppleMusicCatalogResolver(logger, store, SendAsync, "us");
             var track = CreateTrack("Local Leak", "Some Artist");
-            // An old no-match entry, past the retry window.
+            // A clock correction can leave an entry dated years into the future.
+            // Neither that entry nor one past its retry window may suppress searches.
+            var storedAtUtc = futureDated
+                ? DateTimeOffset.UtcNow.AddYears(10)
+                : DateTimeOffset.UtcNow - AppleMusicCatalogResolver.NoMatchRetryInterval - TimeSpan.FromDays(1);
             Assert.True(store.StoreNoMatch(
                 FormatCacheKey.Create("us", track),
-                DateTimeOffset.UtcNow - AppleMusicCatalogResolver.NoMatchRetryInterval - TimeSpan.FromDays(1)));
+                storedAtUtc));
 
+            var beforeLookup = DateTimeOffset.UtcNow;
             Assert.Null(await resolver.ResolveAsync(track, CancellationToken.None));
 
-            // The expired entry no longer suppresses the lookup (a lookup runs up to three
+            // The stale entry no longer suppresses the lookup (a lookup runs up to three
             // search attempts).
             Assert.InRange(searches, 1, 3);
             // The entry is refreshed, so the next replay skips again.
             Assert.True(store.TryGet(FormatCacheKey.Create("us", track), out var entry));
             Assert.NotNull(entry);
             Assert.True(entry.NoMatch);
-            Assert.True(entry.LastVerifiedAtUtc > DateTimeOffset.UtcNow.AddMinutes(-1));
+            Assert.InRange(entry.LastVerifiedAtUtc, beforeLookup, DateTimeOffset.UtcNow);
+            var requestsAfterLookup = requests;
+            Assert.Null(await resolver.ResolveAsync(track, CancellationToken.None));
+            Assert.Equal(requestsAfterLookup, requests);
         }
         finally
         {
