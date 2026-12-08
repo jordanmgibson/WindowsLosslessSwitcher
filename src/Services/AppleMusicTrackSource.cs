@@ -44,6 +44,7 @@ public sealed class AppleMusicTrackSource : ITrackSource, IMediaTransportControl
     private readonly TimeSpan _sessionLossDebounce;
     private readonly CancellationTokenSource _repollCts = new();
     private readonly object _sessionStateSync = new();
+    private readonly SessionMetadataRefresh _metadataRefresh = new();
     private GlobalSystemMediaTransportControlsSessionManager? _manager;
     private GlobalSystemMediaTransportControlsSession? _attachedSession;
     private string? _lastTrackKey;
@@ -121,6 +122,7 @@ public sealed class AppleMusicTrackSource : ITrackSource, IMediaTransportControl
 
     public async ValueTask DisposeAsync()
     {
+        _metadataRefresh.Dispose();
         _repollCts.Cancel();
         _repollCts.Dispose();
         CancelSessionLossDebounce();
@@ -451,6 +453,7 @@ public sealed class AppleMusicTrackSource : ITrackSource, IMediaTransportControl
 
         await DetachSessionAsync();
         _attachedSession = candidate;
+        _metadataRefresh.SetSession(candidate);
         _logger.Info($"Attaching Apple Music session {candidate.SourceAppUserModelId}. lastTrack={_lastTrackKey ?? "none"}.");
         _attachedSession.MediaPropertiesChanged += OnMediaPropertiesChanged;
         _attachedSession.PlaybackInfoChanged += OnPlaybackInfoChanged;
@@ -459,6 +462,7 @@ public sealed class AppleMusicTrackSource : ITrackSource, IMediaTransportControl
 
     private Task DetachSessionAsync()
     {
+        _metadataRefresh.SetSession(null);
         if (_attachedSession is not null)
         {
             _logger.Info($"Detaching Apple Music session {_attachedSession.SourceAppUserModelId}. lastTrack={_lastTrackKey ?? "none"}.");
@@ -486,15 +490,14 @@ public sealed class AppleMusicTrackSource : ITrackSource, IMediaTransportControl
         }
         catch
         {
-            UpdateSessionFromPlaybackInfo(sender);
+            await RefreshSessionFromPropertiesAsync(sender, "playback-info-retry", publishTrackSnapshot: true, notifyPlaybackResumed: true);
             return;
         }
 
         if (status == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
         {
             _logger.Info($"Apple Music playback-playing callback received from {sender.SourceAppUserModelId}.");
-            await RefreshSessionFromPropertiesAsync(sender, "playback-playing", publishTrackSnapshot: true);
-            PlaybackResumed?.Invoke(this, EventArgs.Empty);
+            await RefreshSessionFromPropertiesAsync(sender, "playback-playing", publishTrackSnapshot: true, notifyPlaybackResumed: true);
             return;
         }
 
@@ -504,44 +507,36 @@ public sealed class AppleMusicTrackSource : ITrackSource, IMediaTransportControl
     private async Task RefreshSessionFromPropertiesAsync(
         GlobalSystemMediaTransportControlsSession session,
         string reason,
-        bool publishTrackSnapshot)
+        bool publishTrackSnapshot,
+        bool notifyPlaybackResumed = false)
     {
         var callbackStopwatch = Stopwatch.StartNew();
-        GlobalSystemMediaTransportControlsSessionMediaProperties properties;
-        try
-        {
-            properties = await session.TryGetMediaPropertiesAsync();
-        }
-        catch (Exception ex)
-        {
-            _logger.Warn($"Failed to read Apple Music media properties ({reason}): {ex.Message}");
-            return;
-        }
-
-        var snapshot = BuildTrackSnapshot(session, properties, reason);
-        snapshot = NormalizeSnapshot(snapshot);
-
-        GlobalSystemMediaTransportControlsSessionPlaybackInfo playbackInfo;
-        try
-        {
-            playbackInfo = session.GetPlaybackInfo();
-        }
-        catch
-        {
-            UpdateSessionFromPlaybackInfo(session);
-            return;
-        }
-
-        var sessionSnapshot = BuildSessionSnapshot(session, snapshot, playbackInfo, MediaArtworkSnapshot.CreateUnavailable());
-        _ = ProcessResolvedSnapshotAsync(
-            snapshot,
-            sessionSnapshot,
-            _ => ReadArtworkSnapshotAsync(properties, CancellationToken.None),
-            publishTrackSnapshot,
-            reason,
-            callbackStopwatch.ElapsedMilliseconds,
-            CancellationToken.None,
-            cancellation => ReadArtworkFreshAsync(session, cancellation));
+        await _metadataRefresh.RefreshAsync(
+            session,
+            async cancellation =>
+            {
+                var properties = await session.TryGetMediaPropertiesAsync().AsTask(cancellation);
+                cancellation.ThrowIfCancellationRequested();
+                var snapshot = NormalizeSnapshot(BuildTrackSnapshot(session, properties, reason));
+                var playbackInfo = session.GetPlaybackInfo();
+                var sessionSnapshot = BuildSessionSnapshot(session, snapshot, playbackInfo, MediaArtworkSnapshot.CreateUnavailable());
+                return (properties, snapshot, sessionSnapshot);
+            },
+            (result, cancellation) =>
+            {
+                _ = ProcessResolvedSnapshotAsync(
+                    result.snapshot,
+                    result.sessionSnapshot,
+                    token => ReadArtworkSnapshotAsync(result.properties, token),
+                    publishTrackSnapshot,
+                    reason,
+                    callbackStopwatch.ElapsedMilliseconds,
+                    cancellation,
+                    token => ReadArtworkFreshAsync(session, token),
+                    notifyPlaybackResumed);
+            },
+            (ex, attempt) => _logger.Warn(
+                $"Failed to read Apple Music session metadata ({reason}, attempt {attempt}/4): {ex.Message}"));
     }
 
     // GSMTC's thumbnail often lags a track change: the media-properties callback for the NEW
@@ -560,8 +555,10 @@ public sealed class AppleMusicTrackSource : ITrackSource, IMediaTransportControl
         string reason,
         long callbackLatencyMs,
         CancellationToken cancellationToken,
-        Func<CancellationToken, Task<MediaArtworkSnapshot>>? artworkRetryLoader = null)
+        Func<CancellationToken, Task<MediaArtworkSnapshot>>? artworkRetryLoader = null,
+        bool notifyPlaybackResumed = false)
     {
+        if (cancellationToken.IsCancellationRequested) return;
         if (publishTrackSnapshot)
         {
             _logger.Info(
@@ -570,11 +567,22 @@ public sealed class AppleMusicTrackSource : ITrackSource, IMediaTransportControl
             HandleSnapshot(snapshot, isNormalized: true);
         }
 
+        if (cancellationToken.IsCancellationRequested) return;
         UpdateSessionState(sessionSnapshot, MediaArtworkSnapshot.CreateUnavailable());
+
+        // Production calls this synchronously inside the refresh publication guard. A
+        // canceled old Playing callback must not consume a newer deferred track. Check
+        // again because a TrackChanged listener can invalidate the refresh reentrantly.
+        if (notifyPlaybackResumed && !cancellationToken.IsCancellationRequested &&
+            sessionSnapshot.PlaybackStatus == MediaTransportPlaybackStatus.Playing)
+        {
+            PlaybackResumed?.Invoke(this, EventArgs.Empty);
+        }
 
         try
         {
             var artworkSnapshot = await artworkLoader(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             if (artworkRetryLoader is not null && IsSuspectedStaleArtwork(snapshot, artworkSnapshot))
             {
                 _logger.Verbose(
@@ -583,7 +591,8 @@ public sealed class AppleMusicTrackSource : ITrackSource, IMediaTransportControl
                 artworkSnapshot = await artworkRetryLoader(cancellationToken);
             }
 
-            ApplyArtworkSnapshotIfCurrent(snapshot, sessionSnapshot, artworkSnapshot, reason);
+            cancellationToken.ThrowIfCancellationRequested();
+            ApplyArtworkSnapshotIfCurrent(snapshot, sessionSnapshot, artworkSnapshot, reason, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -953,7 +962,8 @@ public sealed class AppleMusicTrackSource : ITrackSource, IMediaTransportControl
         TrackSnapshot snapshot,
         MediaSessionSnapshot sessionSnapshot,
         MediaArtworkSnapshot artworkSnapshot,
-        string reason)
+        string reason,
+        CancellationToken cancellationToken)
     {
         // Tag the artwork with the track it was read for, so consumers can refuse to render it
         // against a different track.
@@ -961,7 +971,7 @@ public sealed class AppleMusicTrackSource : ITrackSource, IMediaTransportControl
 
         lock (_sessionStateSync)
         {
-            if (!IsSameTrack(_sessionSnapshot, snapshot))
+            if (cancellationToken.IsCancellationRequested || !IsSameTrack(_sessionSnapshot, snapshot))
             {
                 _logger.Info(
                     $"Skipping stale Apple Music artwork refresh ({reason}) for {snapshot.UniqueKey}.",
