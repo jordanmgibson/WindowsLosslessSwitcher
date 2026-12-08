@@ -14,8 +14,10 @@ public static class Program
     /// Application entry point.
     /// </summary>
     [STAThread]
-    public static void Main()
+    public static void Main(string[] args)
     {
+        // A quality worker must never initialize the tray, matcher, or updater.
+        if (AppleMusicQualityControls.TryRunWorker(args)) return;
         VelopackApp.Build().Run();
 
         // Must run before App is constructed: its field initializers create the logger, which

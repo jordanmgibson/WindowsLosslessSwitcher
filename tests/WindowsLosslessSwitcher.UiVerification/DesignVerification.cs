@@ -76,6 +76,7 @@ internal static class DesignVerification
         if (Contrast(foreground.Color, background.Color) < 4.5) throw new Exception("Light appearance has unreadable secondary text.");
         Render(root, Path.Combine(output, "switching-light.png"), 1);
         AccessibleTheme.Apply(application.Resources, false);
+        VerifyQualityWindow(output);
         var hero = new HeroWindow(model, spectrum);
         var heroRoot = (FrameworkElement)hero.Content;
         Layout(heroRoot, 440, 680);
@@ -86,6 +87,29 @@ internal static class DesignVerification
         settings.AllowCloseAndClose();
         Console.WriteLine("PASS: Five settings pages at 760/920 DIP, compact main window, 200% raster output, light/dark/contrast palettes, control bounds and accessibility names.");
         Console.WriteLine("UI previews: " + output);
+    }
+
+    private static void VerifyQualityWindow(string output)
+    {
+        // Construction checks only whether recovery evidence exists. Do not invoke any
+        // button: those explicit user actions start Apple Music preference operations.
+        var quality = new AppleMusicQualityWindow();
+        var root = (FrameworkElement)quality.Content;
+        foreach (var width in new[] { 440d, 540d })
+        {
+            Layout(root, width, 480);
+            CheckHorizontalBounds(root);
+            foreach (var choice in Descendants(root).OfType<ComboBox>())
+            {
+                if (choice.Items.Count != 3 || choice.SelectedItem is null || choice.ActualHeight < 24 ||
+                    string.IsNullOrWhiteSpace(AutomationProperties.GetName(choice)))
+                    throw new Exception("Quality selectors must load all tiers, have a selection and expose an accessible name.");
+            }
+            var apply = (Button)quality.FindName("ApplyButton");
+            if (apply.IsEnabled) throw new Exception("Quality writes must require a preview.");
+            Render(root, Path.Combine(output, $"apple-music-quality-{width}-200dpi.png"), 2);
+        }
+        quality.Close();
     }
 
     private static void Layout(FrameworkElement root, double width, double height)
