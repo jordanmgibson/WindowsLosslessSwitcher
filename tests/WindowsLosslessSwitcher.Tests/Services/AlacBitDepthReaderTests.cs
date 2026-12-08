@@ -35,7 +35,7 @@ public sealed class AlacBitDepthReaderTests
         Assert.Null(AlacBitDepthReader.TryReadBitDepth(stream));
     }
 
-    private static byte[] BuildAlacFile(int bitDepth, int legacySampleSize)
+    internal static byte[] BuildAlacFile(int bitDepth, int legacySampleSize)
     {
         // Inner 'alac' config box: 4 bytes version/flags + 24-byte magic cookie.
         var cookie = new byte[24];
