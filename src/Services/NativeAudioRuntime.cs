@@ -188,7 +188,8 @@ internal sealed class NativeAudioRuntime : IAsyncDisposable, INativeBoundaryBack
                 _coordinator.PublishNativeStatus(new SwitchingStatus($"Native queue: {hz / 1000.0:0.###} kHz",
                     observedRoute?.Route.EndpointId, _coordinator.NativeDisplayTrack, null, null,
                     "Source depth unknown. Queue observation only; a playing stream is not switched mid-song.")
-                    { NativeQueueRateHz = hz });
+                    { NativeQueueRateHz = hz, NativeQueueConverted = observedRoute is not null &&
+                        observedRoute.Formats.Device.RateHz < hz && hz % observedRoute.Formats.Device.RateHz == 0 });
         }
         else if (NativeBrokerProtocol.TryBoundary(root, out var boundary) && boundary is not null)
         {
@@ -459,15 +460,20 @@ internal sealed class NativeAudioRuntime : IAsyncDisposable, INativeBoundaryBack
     {
         _logger.Info(note);
         int? source = null;
+        var converted = false;
         lock (_sync)
         {
             var now = unchecked((ulong)Environment.TickCount64);
             if (_scope is not null && _held is null && _displayedSource is { } reading &&
                 reading.Epoch == _queueEpoch && _sourceObservedTick <= now && now - _sourceObservedTick <= 1500)
+            {
                 source = reading.Rate;
+                converted = _prepared is { } p && p.Formats.Device.RateHz < reading.Rate &&
+                    reading.Rate % p.Formats.Device.RateHz == 0;
+            }
         }
         _coordinator.PublishNativeStatus(new("Native boundary backend", null, _coordinator.NativeDisplayTrack, null, null, note)
-            { NativeQueueRateHz = source });
+            { NativeQueueRateHz = source, NativeQueueConverted = converted });
     }
 
     public async ValueTask DisposeAsync()
