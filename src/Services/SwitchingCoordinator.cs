@@ -61,6 +61,11 @@ public sealed class SwitchingCoordinator : IAsyncDisposable
     // so this matches the initial observation window rather than cutting recovery short.
     private static readonly TimeSpan PlaybackRecoveryObservationWindow = TimeSpan.FromSeconds(4);
 
+    // How long a Paused status must hold, both continuously and after our own last play
+    // command, before restore observation treats it as the user's pause. Apple Music's media
+    // session lags a play command by a moment; shorter than every observation window above.
+    private static readonly TimeSpan UserPauseConfirmation = TimeSpan.FromMilliseconds(1500);
+
     // Bounded retry for the resume command. GSMTC occasionally rejects the first play issued
     // right after a device format change; a couple of quick retries recover without visible delay.
     private const int ResumePlayAttemptLimit = 3;
@@ -189,6 +194,8 @@ public sealed class SwitchingCoordinator : IAsyncDisposable
     // Accessed under _switchLock. Never accept a rewind more than once per track generation,
     // even when a successful seek is followed by a failed play/recovery cycle.
     private long _introRewoundGeneration = -1;
+    // When our last play command succeeded; restore observation discounts Paused reads right after it.
+    private DateTimeOffset _lastCoordinatorPlayUtc = DateTimeOffset.MinValue;
     private bool _cacheVerificationStopping;
 
     // Device muted by the coordinator to silence pre-switch playback. Ownership transfers to a
@@ -1229,6 +1236,7 @@ public sealed class SwitchingCoordinator : IAsyncDisposable
                 if (resumed)
                 {
                     _transportPausedByCoordinator = false;
+                    _lastCoordinatorPlayUtc = DateTimeOffset.UtcNow;
                     return true;
                 }
 
@@ -1388,6 +1396,8 @@ public sealed class SwitchingCoordinator : IAsyncDisposable
         var maxPeakValue = 0f;
         var lastPlaybackStatus = MediaTransportPlaybackStatus.Unknown;
         var lastTimelinePosition = default(TimeSpan?);
+        var pausedSince = default(TimeSpan?);
+        var pausedPosition = default(TimeSpan?);
 
         while (stopwatch.Elapsed < observationWindow)
         {
@@ -1397,11 +1407,36 @@ public sealed class SwitchingCoordinator : IAsyncDisposable
             lastPlaybackStatus = playbackState.PlaybackStatus;
             lastTimelinePosition = playbackState.TimelinePosition;
 
-            if (!_transportPausedByCoordinator && playbackState.PlaybackStatus is
-                MediaTransportPlaybackStatus.Paused or MediaTransportPlaybackStatus.Stopped or MediaTransportPlaybackStatus.Closed)
+            // A user pause must not be escalated, but one Paused read is not a user pause: Apple
+            // Music's media session keeps reporting Paused for a moment after our own play command
+            // (live-verified), and accepting that read declared dead renderers "recovered" and
+            // left the track silent with no skip. Only a pause that holds, with the timeline
+            // standing still, well after our last play is the user's.
+            var stoppedByUser = !_transportPausedByCoordinator && playbackState.PlaybackStatus is
+                MediaTransportPlaybackStatus.Paused or MediaTransportPlaybackStatus.Stopped or MediaTransportPlaybackStatus.Closed;
+            if (stoppedByUser &&
+                pausedSince is not null && pausedPosition is not null && playbackState.TimelinePosition is not null &&
+                playbackState.TimelinePosition.Value - pausedPosition.Value >= TimelineAdvanceThreshold)
             {
-                _logger.Info("Playback was paused or stopped during restore observation; leaving it to the user.");
-                return true;
+                // The timeline moved, so the Paused status is stale rather than a real pause.
+                stoppedByUser = false;
+            }
+
+            if (stoppedByUser)
+            {
+                pausedSince ??= stopwatch.Elapsed;
+                pausedPosition ??= playbackState.TimelinePosition;
+                if (stopwatch.Elapsed - pausedSince.Value >= UserPauseConfirmation &&
+                    DateTimeOffset.UtcNow - _lastCoordinatorPlayUtc >= UserPauseConfirmation)
+                {
+                    _logger.Info("Playback was paused or stopped during restore observation; leaving it to the user.");
+                    return true;
+                }
+            }
+            else
+            {
+                pausedSince = null;
+                pausedPosition = null;
             }
 
             if (baselinePosition is null && playbackState.TimelinePosition is not null)
