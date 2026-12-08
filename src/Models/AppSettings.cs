@@ -28,6 +28,12 @@ public sealed class AppSettings
 
     public bool LaunchAtLogin { get; set; }
 
+    /// <summary>
+    /// Experimental native Apple queue matching. Read only at app startup; changing this
+    /// preference never replaces the active playback backend until the app is restarted.
+    /// </summary>
+    public bool EnableNativeQueueMatching { get; set; }
+
     public bool SwitchBitDepth { get; set; } = true;
 
     /// <summary>
