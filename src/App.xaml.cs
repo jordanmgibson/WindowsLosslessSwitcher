@@ -51,7 +51,7 @@ public partial class App : Application
         SystemParameters.StaticPropertyChanged += OnSystemAppearanceChanged;
         Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
         var launchMinimized = e.Args.Any(arg => string.Equals(arg, "--minimized", StringComparison.OrdinalIgnoreCase));
-        var nativeBoundaryMode = e.Args.Any(arg => string.Equals(arg, "--native-audio", StringComparison.OrdinalIgnoreCase));
+        var nativeCommandLineRequested = e.Args.Any(arg => string.Equals(arg, "--native-audio", StringComparison.OrdinalIgnoreCase));
 
         if (!_instanceGuard.TryAcquire())
         {
@@ -74,6 +74,8 @@ public partial class App : Application
         _logger.Info($"OS version: {Environment.OSVersion.Version} ({(Environment.Is64BitOperatingSystem ? "64-bit" : "32-bit")}, {System.Runtime.InteropServices.RuntimeInformation.OSArchitecture}).");
 
         _settings = _settingsService.Load();
+        _viewModel.InitializeNativeQueueMatching(_settings.EnableNativeQueueMatching, nativeCommandLineRequested);
+        var nativeBoundaryMode = _viewModel.NativeQueueMatchingRequestedAtStartup;
         _logger.VerboseEnabled = _settings.EnableVerboseDiagnostics;
         _viewModel.SelectedMode = _settings.DeviceSelectionMode;
         _viewModel.SelectedDeviceId = _settings.PinnedDeviceId;
@@ -359,6 +361,7 @@ public partial class App : Application
         if (e.PropertyName is not nameof(MainWindowViewModel.SelectedMode) &&
             e.PropertyName is not nameof(MainWindowViewModel.SelectedDeviceId) &&
             e.PropertyName is not nameof(MainWindowViewModel.LaunchAtLogin) &&
+            e.PropertyName is not nameof(MainWindowViewModel.EnableNativeQueueMatching) &&
             e.PropertyName is not nameof(MainWindowViewModel.SwitchBitDepth) &&
             e.PropertyName is not nameof(MainWindowViewModel.RewindAfterFormatSwitch) &&
             e.PropertyName is not nameof(MainWindowViewModel.PreferClosestSampleRateMultiple) &&
@@ -378,6 +381,7 @@ public partial class App : Application
         _settings.DeviceSelectionMode = _viewModel.SelectedMode;
         _settings.PinnedDeviceId = _viewModel.SelectedDeviceId;
         _settings.LaunchAtLogin = _viewModel.LaunchAtLogin;
+        _settings.EnableNativeQueueMatching = _viewModel.EnableNativeQueueMatching;
         _settings.SwitchBitDepth = _viewModel.SwitchBitDepth;
         _settings.RewindAfterFormatSwitch = _viewModel.RewindAfterFormatSwitch;
         _settings.PreferClosestSampleRateMultiple = _viewModel.PreferClosestSampleRateMultiple;

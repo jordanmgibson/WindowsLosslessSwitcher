@@ -74,8 +74,10 @@ watchdog nudges, intro replay and automatic restart for its entire process lifet
 prevents stale GSMTC/catalog results from reversing a native decision or transport recovery
 from interrupting a deliberately held queue. Unsupported native observation leaves output
 unchanged; restart without `--native-audio` for the standard backend. Original-format restore
-still uses the shared writer gate. Native mode is an explicit launch option, not a persisted
-startup-setting migration.
+still uses the shared writer gate. Native mode can be selected with the explicit launch
+option or the saved Switching setting. A setting change applies at the next app start,
+including sign-in startup; it never changes the writer during playback. Main and tray
+readouts show observed source rate separately from Windows output, retaining unknown depth.
 
 ## Validation limits
 

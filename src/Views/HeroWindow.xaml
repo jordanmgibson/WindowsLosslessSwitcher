@@ -155,10 +155,20 @@
             <TextBlock
               Margin="0,18,0,0"
               HorizontalAlignment="Center"
+              FontSize="{StaticResource Nocturne.FontSize.Note}"
+              Foreground="{DynamicResource Nocturne.Brush.Text55}"
+              Text="Windows output" />
+            <TextBlock
+              Margin="0,4,0,0"
+              HorizontalAlignment="Center"
               FontSize="{StaticResource Nocturne.FontSize.ReadoutHero}"
               FontWeight="SemiBold"
               Foreground="{DynamicResource Nocturne.Brush.AccentLight}"
               Text="{Binding AppliedFormatDisplayText}" />
+            <StackPanel Margin="0,8,0,0" HorizontalAlignment="Center">
+              <TextBlock Text="Source" TextAlignment="Center" FontSize="{StaticResource Nocturne.FontSize.Note}" Foreground="{DynamicResource Nocturne.Brush.Text55}" />
+              <TextBlock x:Name="SourceFormatText" Text="{Binding RequestedFormatDisplayText}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="340" FontSize="{StaticResource Nocturne.FontSize.Secondary}" Foreground="{DynamicResource Nocturne.Brush.Text75}" ToolTip="{Binding SourceRawText}" />
+            </StackPanel>
             <TextBlock
               Margin="0,4,0,0"
               HorizontalAlignment="Center"

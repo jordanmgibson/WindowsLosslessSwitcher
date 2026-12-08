@@ -184,6 +184,8 @@ public sealed class SwitchingCoordinator : IAsyncDisposable
     private readonly bool _nativeBoundaryMode;
     internal SemaphoreSlim NativeWriterGate => _switchLock;
     internal void PublishNativeStatus(SwitchingStatus status) => PublishStatus(status);
+    private TrackSnapshot? _nativeDisplayTrack;
+    internal TrackSnapshot? NativeDisplayTrack => Volatile.Read(ref _nativeDisplayTrack);
     private readonly object _processingSync = new();
     private readonly object _activeTaskSync = new();
     private readonly object _cacheVerificationSync = new();
@@ -578,7 +580,12 @@ public sealed class SwitchingCoordinator : IAsyncDisposable
         // Native observations identify a queue, not a GSMTC recording. Do not let a late
         // catalog lookup reverse a newer native decision or start transport recovery while
         // the native observer deliberately holds the next queue before AudioQueueStart.
-        if (_nativeBoundaryMode) return;
+        if (_nativeBoundaryMode)
+        {
+            // GSMTC remains a display source, never native format authority.
+            Volatile.Write(ref _nativeDisplayTrack, track);
+            return;
+        }
         var (generation, cancellationToken) = BeginTrackProcessing(track);
         var correlation = CreateCorrelation(generation, track);
         PublishStatusIfCurrent(generation, new SwitchingStatus("Resolver: Detecting track", null, track, null, null, null));

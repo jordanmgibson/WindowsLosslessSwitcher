@@ -31,7 +31,9 @@ The app lives in the system tray and stays out of the way. It is an independent 
 A source-built native observer can read the starting Apple audio queue's sample rate and
 hold its start briefly while Windows applies that rate. This avoids a catalog lookup and
 the ordinary active-stream/rebuild path. Launch `WindowsLosslessSwitcher.exe --native-audio`
-to opt in for that process. The default backend and ARM64 packages are unchanged.
+to opt in for that process, or enable **Settings > Switching > Native queue matching**
+and restart the app. The saved preference also applies at sign-in startup. Changing it
+never switches backends mid-playback. The default backend and ARM64 packages are unchanged.
 
 Native mode is deliberately conservative: unknown Apple builds, ambiguous routes, unsupported
 formats, expired holds and unresolved recovery journals leave the output alone. It preserves

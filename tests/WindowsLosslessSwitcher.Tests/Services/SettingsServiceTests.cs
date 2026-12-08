@@ -22,6 +22,7 @@ public sealed class SettingsServiceTests
                 DeviceSelectionMode = DeviceSelectionMode.PinnedDevice,
                 PinnedDeviceId = "device-1",
                 LaunchAtLogin = true,
+                EnableNativeQueueMatching = true,
                 SwitchBitDepth = false,
                 RewindAfterFormatSwitch = false,
                 TrackFormatCorrections = [new("Dirty Diana", "Michael Jackson", "Number Ones", 96000, 24)],
@@ -51,6 +52,7 @@ public sealed class SettingsServiceTests
             Assert.Contains("\"originalTarget\"", json);
             Assert.DoesNotContain("originalTargetDeviceId", json, StringComparison.Ordinal);
             Assert.Equal(settings.OriginalTarget, loaded.OriginalTarget);
+            Assert.True(loaded.EnableNativeQueueMatching);
             Assert.Equal(60, loaded.FormatCacheRefreshDays);
             Assert.Equal([44100, 48000, 96000], loaded.AllowedSampleRates);
             Assert.Equal([16, 24], loaded.AllowedBitDepths);
@@ -74,6 +76,41 @@ public sealed class SettingsServiceTests
     {
         var settings = System.Text.Json.JsonSerializer.Deserialize<AppSettings>("{}");
         Assert.True(settings!.RewindAfterFormatSwitch);
+    }
+
+    [Fact]
+    public void NativeQueueMatching_DefaultsOffForNewAndOlderSettings()
+    {
+        Assert.False(new AppSettings().EnableNativeQueueMatching);
+        var olderSettings = System.Text.Json.JsonSerializer.Deserialize<AppSettings>("{}");
+        Assert.False(olderSettings!.EnableNativeQueueMatching);
+    }
+
+    [Fact]
+    public void NativeQueueMatching_SurvivesOtherSettingsChangesAndCanBeDisabled()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "WindowsLosslessSwitcher.Tests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var service = new SettingsService(directory);
+            service.Save(new AppSettings { EnableNativeQueueMatching = true });
+            var loaded = service.Load();
+            loaded.LaunchAtLogin = true;
+            loaded.SwitchBitDepth = false;
+            service.Save(loaded);
+            loaded = service.Load();
+            Assert.True(loaded.EnableNativeQueueMatching);
+            Assert.True(loaded.LaunchAtLogin);
+            Assert.False(loaded.SwitchBitDepth);
+
+            loaded.EnableNativeQueueMatching = false;
+            service.Save(loaded);
+            Assert.False(service.Load().EnableNativeQueueMatching);
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
     }
 
     [Fact]

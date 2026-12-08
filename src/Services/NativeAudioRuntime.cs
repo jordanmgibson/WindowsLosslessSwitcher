@@ -177,8 +177,9 @@ internal sealed class NativeAudioRuntime : IAsyncDisposable, INativeBoundaryBack
             }
             if (sourceRate is { } hz)
                 _coordinator.PublishNativeStatus(new SwitchingStatus($"Native queue: {hz / 1000.0:0.###} kHz",
-                    observedRoute?.Route.EndpointId, null, null, null,
-                    "Source depth unknown. Queue observation only; a playing stream is not switched mid-song."));
+                    observedRoute?.Route.EndpointId, _coordinator.NativeDisplayTrack, null, null,
+                    "Source depth unknown. Queue observation only; a playing stream is not switched mid-song.")
+                    { NativeQueueRateHz = hz });
         }
         else if (NativeBrokerProtocol.TryBoundary(root, out var boundary) && boundary is not null)
         {
@@ -205,8 +206,9 @@ internal sealed class NativeAudioRuntime : IAsyncDisposable, INativeBoundaryBack
                     _logger.Info($"Native boundary: {result.Status}; source={boundary.SourceRateHz}; epoch={boundary.Epoch}; {result.Note}");
                     _coordinator.PublishNativeStatus(new SwitchingStatus(
                         $"Native queue: {boundary.SourceRateHz / 1000.0:0.###} kHz", prepared.Route.EndpointId,
-                        null, null, output is null ? null : new(output.RateHz, output.Depth, output.Channels),
-                        result.Note, result.Status == NativeBoundaryStatus.Verified));
+                        _coordinator.NativeDisplayTrack, null, output is null ? null : new(output.RateHz, output.Depth, output.Channels),
+                        result.Note, result.Status == NativeBoundaryStatus.Verified)
+                        { NativeQueueRateHz = boundary.SourceRateHz, NativeQueueConverted = result.Converted });
                 }
                 catch (Exception ex)
                 {
@@ -447,7 +449,7 @@ internal sealed class NativeAudioRuntime : IAsyncDisposable, INativeBoundaryBack
     private void Report(string note)
     {
         _logger.Info(note);
-        _coordinator.PublishNativeStatus(new("Native boundary backend", null, null, null, null, note));
+        _coordinator.PublishNativeStatus(new("Native boundary backend", null, _coordinator.NativeDisplayTrack, null, null, note));
     }
 
     public async ValueTask DisposeAsync()

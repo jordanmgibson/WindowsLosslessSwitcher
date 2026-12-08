@@ -31,6 +31,64 @@ public sealed class NocturneStatusViewModelTests
 
     // ── Phase derivation ──────────────────────────────────────────────────────
 
+    [Theory]
+    [InlineData(false, "96 kHz · depth unknown")]
+    [InlineData(true, "96 kHz · depth unknown (converted)")]
+    public void NativeQueueObservation_DisplaysActualRateWithoutInventingSourceDepth(bool converted, string expected)
+    {
+        var viewModel = new MainWindowViewModel();
+        var status = Status("Native queue: 96 kHz", Track(), Resolved(44100, 16), new AudioFormatCandidate(96000, 24, 2)) with
+        {
+            NativeQueueRateHz = 96000,
+            NativeQueueConverted = converted,
+        };
+        viewModel.UpdateStatus(status);
+
+        Assert.Equal(expected, viewModel.RequestedFormatDisplayText);
+        Assert.Equal(expected, viewModel.RequestedFormatText);
+        Assert.Equal("Native queue", viewModel.SourceChipText);
+        Assert.Equal(converted ? "Native queue (converted)" : "Native queue", viewModel.SourceRawText);
+        Assert.Equal("24-bit / 96 kHz", viewModel.AppliedFormatDisplayText);
+        Assert.Equal("Native queue: 96 kHz", viewModel.PhaseText);
+        Assert.Null(status.NativeQueueDepth);
+        Assert.Equal(16, status.RequestedFormat!.BitDepth);
+    }
+
+    [Fact]
+    public void NativeQueueObservation_UnavailableStatusClearsPreviousSourceReadings()
+    {
+        var viewModel = new MainWindowViewModel();
+        viewModel.UpdateStatus(Status("Native queue: 96 kHz") with { NativeQueueRateHz = 96000 });
+        viewModel.UpdateStatus(Status("Native observation unavailable; output unchanged."));
+
+        Assert.Equal("Unknown", viewModel.RequestedFormatDisplayText);
+        Assert.Equal("-", viewModel.RequestedFormatText);
+        Assert.Empty(viewModel.SourceChipText);
+        Assert.Equal("—", viewModel.SourceRawText);
+        Assert.Contains("unavailable", viewModel.PhaseText);
+    }
+
+    [Fact]
+    public void NativeQueueObservation_MetadataChangesNeverReplaceObservedFormatOrInventTrackAuthority()
+    {
+        var viewModel = new MainWindowViewModel();
+        Assert.Equal("Unknown", viewModel.RequestedFormatDisplayText);
+        var observation = Status("Native queue: 96 kHz") with { NativeQueueRateHz = 96000 };
+        viewModel.UpdateStatus(observation);
+        Assert.Equal("Nothing playing", viewModel.TrackTitleText);
+        Assert.Equal("96 kHz · depth unknown", viewModel.RequestedFormatDisplayText);
+
+        var firstMetadata = observation with { Track = Track("First recording") };
+        viewModel.UpdateStatus(firstMetadata);
+        viewModel.UpdateStatus(firstMetadata with { Track = Track("Different recording", "Another artist") });
+
+        Assert.Equal("Different recording", viewModel.TrackTitleText);
+        Assert.Equal("96 kHz · depth unknown", viewModel.RequestedFormatDisplayText);
+        Assert.Equal("Native queue", viewModel.SourceChipText);
+        Assert.Null(observation.RequestedFormat);
+        Assert.False(viewModel.HasCurrentTrackCorrection);
+    }
+
     [Fact]
     public void UpdateStatus_UndeterminedRateDoesNotClaimAFormatMatch()
     {
