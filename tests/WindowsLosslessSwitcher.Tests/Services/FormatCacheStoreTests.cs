@@ -348,6 +348,41 @@ public sealed class FormatCacheStoreTests : IDisposable
         Assert.True(reloaded.TryGet("local-track", out var persisted));
         Assert.NotNull(persisted);
         Assert.True(persisted.NoMatch);
+        var document = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(_cachePath))!;
+        Assert.Equal(1, document["noMatchResolverVersion"]!.GetValue<int>());
+    }
+
+    [Theory]
+    [InlineData(null)] // Existing releases wrote no negative-cache revision.
+    [InlineData(0)]
+    [InlineData(999)]
+    public void Load_UntrustedNoMatchRevision_DropsOnlyNegativesAndPersistsNewConfirmedMisses(int? revision)
+    {
+        Assert.True(_store.Store("positive", CreateCatalogFormat(96000, 24, "song-123")));
+        Assert.True(_store.TryGet("positive", out var original));
+        Assert.True(_store.StoreNoMatch("old-no-match"));
+        var document = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(_cachePath))!;
+        if (revision is null)
+            document.AsObject().Remove("noMatchResolverVersion");
+        else
+            document["noMatchResolverVersion"] = revision.Value;
+        File.WriteAllText(_cachePath, document.ToJsonString());
+
+        var upgraded = new FormatCacheStore(_cachePath, null);
+
+        Assert.True(upgraded.TryGet("positive", out var preserved));
+        Assert.Equal(original, preserved);
+        Assert.False(upgraded.TryGet("old-no-match", out _));
+        Assert.Equal(1, upgraded.Count);
+
+        Assert.True(upgraded.StoreNoMatch("new-confirmed-no-match"));
+        var reloaded = new FormatCacheStore(_cachePath, null);
+        Assert.True(reloaded.TryGet("positive", out preserved));
+        Assert.Equal(original, preserved);
+        Assert.False(reloaded.TryGet("old-no-match", out _));
+        Assert.True(reloaded.TryGet("new-confirmed-no-match", out var confirmed));
+        Assert.True(confirmed!.NoMatch);
+        Assert.Equal(2, reloaded.Count);
     }
 
     [Fact]
