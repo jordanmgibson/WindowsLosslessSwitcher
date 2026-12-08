@@ -328,6 +328,41 @@ public sealed class SwitchingCoordinatorTests
     }
 
     [Fact]
+    public async Task RecoveryNudge_WhenStatusLagsBehindPlay_DoesNotMistakeItForAUserPause()
+    {
+        // Regression for a live-proven false recovery: right after the nudge's play command,
+        // Apple Music's media session still reported Paused for a moment. That read was taken as
+        // the user pausing, the dead renderer was declared "recovered", and the track stayed
+        // silent with the skip escalation never reached.
+        var trackSource = new TestTrackSource();
+        var mediaTransportController = new TestMediaTransportController();
+        mediaTransportController.PlayInvoked = () =>
+        {
+            mediaTransportController.PlaybackStatusSequence.Clear();
+            mediaTransportController.PlaybackStatusSequence.Enqueue(MediaTransportPlaybackStatus.Paused);
+            mediaTransportController.PlaybackStatusSequence.Enqueue(MediaTransportPlaybackStatus.Paused);
+            mediaTransportController.PlaybackStatusSequence.Enqueue(MediaTransportPlaybackStatus.Playing);
+        };
+        // The renderer never produces audio again.
+        var audioEndpointController = new TestAudioEndpointController(DefaultDevice, CurrentFormat, [CurrentFormat, LosslessFormat])
+        {
+            MasterPeakValue = 0f,
+        };
+        var resolver = new DelegateResolver((_, _) => Task.FromResult<ResolvedAudioFormat?>(CreateResolvedFormat(LosslessFormat)));
+        await using var coordinator = CreateCoordinator(trackSource, mediaTransportController, audioEndpointController, resolver);
+        var finalStatusTask = WaitForStatusAsync(coordinator, status => status.FailureReason?.Contains("could not confirm audio") == true);
+
+        await coordinator.StartAsync(CreateSettings(), CancellationToken.None);
+
+        trackSource.RaiseTrackChanged(CreateTrack());
+
+        var finalStatus = await finalStatusTask.WaitAsync(RecoveryTimeout);
+        Assert.True(finalStatus.WasFormatChanged);
+        Assert.Equal(2, mediaTransportController.PlayCallCount); // both nudges ran
+        Assert.Equal(1, mediaTransportController.SkipNextCallCount); // escalated, not falsely recovered
+    }
+
+    [Fact]
     public async Task OtherAppsAudio_NeverConfirmsDeadPlaybackAsRestored()
     {
         // Regression for a live-proven false positive: another application playing audio on the
