@@ -1,0 +1,14 @@
+[workspace]
+members = ["shared", "broker", "source-bridge"]
+resolver = "2"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+windows = { version = "0.62", features = [
+    "Win32_Foundation", "Win32_Security", "Win32_Security_Cryptography",
+    "Win32_System_Com", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_RemoteDesktop",
+    "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_WinRT",
+    "Win32_Storage_FileSystem", "Win32_UI_Shell"
+] }

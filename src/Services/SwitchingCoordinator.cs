@@ -181,6 +181,11 @@ public sealed class SwitchingCoordinator : IAsyncDisposable
     private readonly DiagnosticsLogger _logger;
     private readonly IAppleMusicProcessController? _appleMusicProcessController;
     private readonly SemaphoreSlim _switchLock = new(1, 1);
+    private readonly bool _nativeBoundaryMode;
+    internal SemaphoreSlim NativeWriterGate => _switchLock;
+    internal void PublishNativeStatus(SwitchingStatus status) => PublishStatus(status);
+    private TrackSnapshot? _nativeDisplayTrack;
+    internal TrackSnapshot? NativeDisplayTrack => Volatile.Read(ref _nativeDisplayTrack);
     private readonly object _processingSync = new();
     private readonly object _activeTaskSync = new();
     private readonly object _cacheVerificationSync = new();
@@ -251,9 +256,11 @@ public sealed class SwitchingCoordinator : IAsyncDisposable
         DiagnosticsLogger logger,
         IAppleMusicProcessController? appleMusicProcessController = null,
         FormatCacheStore? formatCacheStore = null,
-        IFormatResolver? catalogResolverForCacheVerification = null)
+        IFormatResolver? catalogResolverForCacheVerification = null,
+        bool nativeBoundaryMode = false)
     {
         _trackSource = trackSource;
+        _nativeBoundaryMode = nativeBoundaryMode;
         _mediaTransportController = mediaTransportController;
         _resolverChain = resolverChain;
         if (formatCacheStore is not null && catalogResolverForCacheVerification is not null)
@@ -283,8 +290,11 @@ public sealed class SwitchingCoordinator : IAsyncDisposable
         _trackSource.PlaybackResumed += OnPlaybackResumed;
         await _trackSource.StartAsync(cancellationToken);
 
-        _watchdogCts = new CancellationTokenSource();
-        _watchdogTask = Task.Run(() => RunPlaybackWatchdogAsync(_watchdogCts.Token), CancellationToken.None);
+        if (!_nativeBoundaryMode)
+        {
+            _watchdogCts = new CancellationTokenSource();
+            _watchdogTask = Task.Run(() => RunPlaybackWatchdogAsync(_watchdogCts.Token), CancellationToken.None);
+        }
     }
 
     public IReadOnlyList<AudioDeviceInfo> GetRenderDevices() => _audioEndpointController.GetRenderDevices();
@@ -359,7 +369,11 @@ public sealed class SwitchingCoordinator : IAsyncDisposable
             return new CurrentTargetDeviceCapabilitiesSnapshot(null, []);
         }
 
-        var supportedFormats = _audioEndpointController.GetSupportedFormats(targetDevice.Id, forceRefresh);
+        var supportedFormats = _nativeBoundaryMode
+            ? _audioEndpointController is CoreAudioEndpointController native
+                ? native.GetNativeCachedDescriptors(targetDevice.Id).Select(d => d.Format).Distinct().ToArray()
+                : Array.Empty<AudioFormatCandidate>()
+            : _audioEndpointController.GetSupportedFormats(targetDevice.Id, forceRefresh);
         var probeDiagnostics = _audioEndpointController.GetLastProbeDiagnostics(targetDevice.Id);
         if (!string.IsNullOrWhiteSpace(probeDiagnostics))
         {
@@ -563,6 +577,15 @@ public sealed class SwitchingCoordinator : IAsyncDisposable
 
     private async void OnTrackChanged(object? sender, TrackSnapshot track)
     {
+        // Native observations identify a queue, not a GSMTC recording. Do not let a late
+        // catalog lookup reverse a newer native decision or start transport recovery while
+        // the native observer deliberately holds the next queue before AudioQueueStart.
+        if (_nativeBoundaryMode)
+        {
+            // GSMTC remains a display source, never native format authority.
+            Volatile.Write(ref _nativeDisplayTrack, track);
+            return;
+        }
         var (generation, cancellationToken) = BeginTrackProcessing(track);
         var correlation = CreateCorrelation(generation, track);
         PublishStatusIfCurrent(generation, new SwitchingStatus("Resolver: Detecting track", null, track, null, null, null));

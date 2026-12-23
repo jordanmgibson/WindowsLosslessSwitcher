@@ -1,0 +1,128 @@
+{
+  "license": "GPL-3.0-or-later",
+  "source_repository": "AppleWrapper",
+  "source_checkpoint": "6589bf6346c9a63dbc42c375b956a94264aa6e02",
+  "source_note": "Copied from the authorized local working tree, including uncommitted boundary-channel changes. Per-file source SHA-256 values identify the imported snapshots; candidate adaptations are reviewed in this repository diff.",
+  "copies": [
+    {
+      "source": "src/account_observation.rs",
+      "destination": "shared/src/account_observation.rs",
+      "source_sha256": "8fac7e91de4f85fdfe5f5fe171c9b7ca7babd9adc0cbc9cb30d56c5509a6ee6e"
+    },
+    {
+      "source": "src/bridge_protocol.rs",
+      "destination": "shared/src/bridge_protocol.rs",
+      "source_sha256": "3cd105322c9feb595f94448d0df74303d28452e5a07d08b906f517d794edbc71"
+    },
+    {
+      "source": "src/library_query_request.rs",
+      "destination": "shared/src/library_query_request.rs",
+      "source_sha256": "dab07fd91927345021cac9d327e46d4a1ef87a6656712d6738bc19073979dbda"
+    },
+    {
+      "source": "src/library_result_observation.rs",
+      "destination": "shared/src/library_result_observation.rs",
+      "source_sha256": "6c5d5818c658f30e4339d493c1e284df0895f3b78717dcd1837d97958d202c62"
+    },
+    {
+      "source": "src/library_result_shape.rs",
+      "destination": "shared/src/library_result_shape.rs",
+      "source_sha256": "7bfbfa07ee513e796bf73d1ebf8eda00831242500bdb59e041b0c3ec1c186150"
+    },
+    {
+      "source": "src/matching.rs",
+      "destination": "shared/src/matching.rs",
+      "source_sha256": "50eab6b2c305596f5bbb13d94caf6b19be295b2b5b19849b2daf2da22efa77e8"
+    },
+    {
+      "source": "src/precision_observation.rs",
+      "destination": "shared/src/precision_observation.rs",
+      "source_sha256": "6ada73f513cd72ac36db10741350d13de2119c45f32aa9efb0f0a0708cf16887"
+    },
+    {
+      "source": "src/apple_agent_identity.rs",
+      "destination": "broker/src/apple_agent_identity.rs",
+      "source_sha256": "7143a2ef6024d9aa4e5c6aef1e037c59cbd3ee4871be85e84fefd6a6d839d53c"
+    },
+    {
+      "source": "src/background_source.rs",
+      "destination": "broker/src/background_source.rs",
+      "source_sha256": "8398c7d1081ad9f12acb61b51bfa2e8da8aedbedc673eea61bdee3cc3478a600"
+    },
+    {
+      "source": "src/pe.rs",
+      "destination": "broker/src/pe.rs",
+      "source_sha256": "b5b19f33027241294564ac10de3d812dd9292e05da35e1b0e635c33936d8b63b"
+    },
+    {
+      "source": "source-bridge/src/lib.rs",
+      "destination": "source-bridge/src/lib.rs",
+      "source_sha256": "84a5112562c494b3bcf40b90e965f96b0d4f57c78453c7787f4ab5646abc40ca"
+    },
+    {
+      "source": "source-bridge/src/observer/account.rs",
+      "destination": "source-bridge/src/observer/account.rs",
+      "source_sha256": "f53236f2856f413710c25797534bc71765d5b49e4846fe02caeb807d6c8a76f7"
+    },
+    {
+      "source": "source-bridge/src/observer/boundary.rs",
+      "destination": "source-bridge/src/observer/boundary.rs",
+      "source_sha256": "5b6ca62205c1f69a0a23f555f20bef945c178397c4dc99b944d9b89368708ccd"
+    },
+    {
+      "source": "source-bridge/src/observer/clock.rs",
+      "destination": "source-bridge/src/observer/clock.rs",
+      "source_sha256": "506aa5d19c75ae3e379cd65c999175c3ca0b0b95fb9fea40e28edc8e44b2b460"
+    },
+    {
+      "source": "source-bridge/src/observer/library_fetch.rs",
+      "destination": "source-bridge/src/observer/library_fetch.rs",
+      "source_sha256": "eebe3f067353646681705c69f33463278b34add256a1f33716c34093456edd6f"
+    },
+    {
+      "source": "source-bridge/src/observer/library_result.rs",
+      "destination": "source-bridge/src/observer/library_result.rs",
+      "source_sha256": "3deeb77b6668ec82252bce69aa24fe160865e9f7ff9d81cfb57452f48ab9b02d"
+    },
+    {
+      "source": "source-bridge/src/observer/offline/admission.rs",
+      "destination": "source-bridge/src/observer/offline/admission.rs",
+      "source_sha256": "61449d07014f82ca12e5c03baba5c45a73b8b7666f165d046a33cd052ae9ab6e"
+    },
+    {
+      "source": "source-bridge/src/observer/offline/cleanup.rs",
+      "destination": "source-bridge/src/observer/offline/cleanup.rs",
+      "source_sha256": "e8cbcd09016703f951b49a64c7377e3686c07f4451047253fd8075717bb4ecf1"
+    },
+    {
+      "source": "source-bridge/src/observer/offline.rs",
+      "destination": "source-bridge/src/observer/offline.rs",
+      "source_sha256": "513b0bcb8d1fabe27be35c8b9287b9c69376f640c8d7109d91362cb0e82d090c"
+    },
+    {
+      "source": "source-bridge/src/observer/precision.rs",
+      "destination": "source-bridge/src/observer/precision.rs",
+      "source_sha256": "23c4e1e95c53709a0d88b42636dcab2c0f411bb68e824e296c2ffa35c9627980"
+    },
+    {
+      "source": "source-bridge/src/observer/queue_index.rs",
+      "destination": "source-bridge/src/observer/queue_index.rs",
+      "source_sha256": "b9772b06902f737a296f352d6c07d8590c0fb366416e342712f285ce58b6bb31"
+    },
+    {
+      "source": "source-bridge/src/observer/shared.rs",
+      "destination": "source-bridge/src/observer/shared.rs",
+      "source_sha256": "94f34dca03977afb05bcd04ee3c120e2026caf490837b8183da5696982d5dbcb"
+    },
+    {
+      "source": "source-bridge/src/observer/tap.rs",
+      "destination": "source-bridge/src/observer/tap.rs",
+      "source_sha256": "657d206c5efe4aeebb196e26390b93cb3e39385ba4b7edb306a237fb2e11f7b3"
+    },
+    {
+      "source": "source-bridge/src/observer.rs",
+      "destination": "source-bridge/src/observer.rs",
+      "source_sha256": "e847c5dc1293623673c988e0af37707b35c742cd9309dc10f41d34ef12609736"
+    }
+  ]
+}

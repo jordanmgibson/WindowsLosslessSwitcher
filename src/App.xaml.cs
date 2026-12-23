@@ -42,6 +42,8 @@ public partial class App : Application
         _appUpdater = new AppUpdater(_logger);
     }
 
+    private NativeAudioRuntime? _nativeAudioRuntime;
+
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
@@ -49,6 +51,7 @@ public partial class App : Application
         SystemParameters.StaticPropertyChanged += OnSystemAppearanceChanged;
         Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
         var launchMinimized = e.Args.Any(arg => string.Equals(arg, "--minimized", StringComparison.OrdinalIgnoreCase));
+        var nativeCommandLineRequested = e.Args.Any(arg => string.Equals(arg, "--native-audio", StringComparison.OrdinalIgnoreCase));
 
         if (!_instanceGuard.TryAcquire())
         {
@@ -71,6 +74,8 @@ public partial class App : Application
         _logger.Info($"OS version: {Environment.OSVersion.Version} ({(Environment.Is64BitOperatingSystem ? "64-bit" : "32-bit")}, {System.Runtime.InteropServices.RuntimeInformation.OSArchitecture}).");
 
         _settings = _settingsService.Load();
+        _viewModel.InitializeNativeQueueMatching(_settings.EnableNativeQueueMatching, nativeCommandLineRequested);
+        var nativeBoundaryMode = _viewModel.NativeQueueMatchingRequestedAtStartup;
         _logger.VerboseEnabled = _settings.EnableVerboseDiagnostics;
         _viewModel.SelectedMode = _settings.DeviceSelectionMode;
         _viewModel.SelectedDeviceId = _settings.PinnedDeviceId;
@@ -154,7 +159,8 @@ public partial class App : Application
             _logger,
             new AppleMusicProcessController(_logger),
             formatCacheStore,
-            catalogResolverForCacheVerification);
+            catalogResolverForCacheVerification,
+            nativeBoundaryMode);
         _coordinator.StatusChanged += OnCoordinatorStatusChanged;
         _coordinator.FormatCacheUpdated += OnFormatCacheUpdated;
 
@@ -170,6 +176,11 @@ public partial class App : Application
         UpdateFormatCacheStatus();
         await _appUpdater.InitializeAsync(CancellationToken.None);
         await _coordinator.StartAsync(_settings, CancellationToken.None);
+        if (nativeBoundaryMode)
+        {
+            _nativeAudioRuntime = new NativeAudioRuntime(audioEndpointController, _coordinator, _logger);
+            _nativeAudioRuntime.Start();
+        }
         ApplyStartupRegistration();
         _ = CheckForUpdatesAsync(userInitiated: false);
 
@@ -181,6 +192,7 @@ public partial class App : Application
 
     protected override async void OnExit(ExitEventArgs e)
     {
+        if (_nativeAudioRuntime is not null) await _nativeAudioRuntime.DisposeAsync();
         if (_coordinator is not null)
         {
             _coordinator.StatusChanged -= OnCoordinatorStatusChanged;
@@ -349,6 +361,7 @@ public partial class App : Application
         if (e.PropertyName is not nameof(MainWindowViewModel.SelectedMode) &&
             e.PropertyName is not nameof(MainWindowViewModel.SelectedDeviceId) &&
             e.PropertyName is not nameof(MainWindowViewModel.LaunchAtLogin) &&
+            e.PropertyName is not nameof(MainWindowViewModel.EnableNativeQueueMatching) &&
             e.PropertyName is not nameof(MainWindowViewModel.SwitchBitDepth) &&
             e.PropertyName is not nameof(MainWindowViewModel.RewindAfterFormatSwitch) &&
             e.PropertyName is not nameof(MainWindowViewModel.PreferClosestSampleRateMultiple) &&
@@ -368,6 +381,7 @@ public partial class App : Application
         _settings.DeviceSelectionMode = _viewModel.SelectedMode;
         _settings.PinnedDeviceId = _viewModel.SelectedDeviceId;
         _settings.LaunchAtLogin = _viewModel.LaunchAtLogin;
+        _settings.EnableNativeQueueMatching = _viewModel.EnableNativeQueueMatching;
         _settings.SwitchBitDepth = _viewModel.SwitchBitDepth;
         _settings.RewindAfterFormatSwitch = _viewModel.RewindAfterFormatSwitch;
         _settings.PreferClosestSampleRateMultiple = _viewModel.PreferClosestSampleRateMultiple;

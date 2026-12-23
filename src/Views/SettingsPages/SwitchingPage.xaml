@@ -42,6 +42,17 @@
 
       </StackPanel>
     </Border>
+    <TextBlock Margin="0,8,0,0" Text="Apple Music switching" Style="{StaticResource Nocturne.Kicker}" TextWrapping="Wrap" />
+    <Border Style="{StaticResource Nocturne.SettingsGroup}">
+      <StackPanel>
+        <controls:SettingsRow Header="Native queue matching (Experimental)" Description="Use observed Apple Music queue sample rates. Exact source bit depth remains unknown; lossless or gapless playback is not guaranteed.">
+          <ToggleButton IsChecked="{Binding EnableNativeQueueMatching}" IsEnabled="{Binding IsNativeQueueMatchingAvailable}" AutomationProperties.Name="Native queue matching (Experimental)" AutomationProperties.HelpText="Saved for the next app start. Restart Windows Lossless Switcher after changing this setting. Windows x64 and a reviewed Apple Music build are required." Style="{StaticResource Nocturne.ToggleSwitch}" />
+        </controls:SettingsRow>
+        <TextBlock Margin="0,8,0,0" Text="{Binding NativeQueueMatchingAvailabilityText}" Foreground="{DynamicResource Nocturne.Brush.Text55}" TextWrapping="Wrap" />
+        <TextBlock Margin="0,8,0,0" Text="Requires restarting Windows Lossless Switcher. Changes apply at the next app start, including when launched at login." Foreground="{DynamicResource Nocturne.Brush.Text55}" TextWrapping="Wrap" />
+        <TextBlock Margin="0,8,0,0" Text="Change saved. Restart Windows Lossless Switcher to apply it." FontWeight="SemiBold" TextWrapping="Wrap" Visibility="{Binding IsNativeQueueMatchingRestartRequired, Converter={StaticResource BoolToVisibility}}" />
+      </StackPanel>
+    </Border>
     <TextBlock Margin="0,8,0,0" Text="Native format correction" Style="{StaticResource Nocturne.Kicker}" TextWrapping="Wrap" />
     <Border Style="{StaticResource Nocturne.SettingsGroup}">
       <StackPanel>

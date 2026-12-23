@@ -18,6 +18,41 @@ public sealed class SwitchingCoordinatorTests
     // Recovery tests run the real 4 s restore-observation window plus nudge cycles (~13 s worst case).
     private static readonly TimeSpan RecoveryTimeout = TimeSpan.FromSeconds(30);
 
+    [Fact]
+    public async Task NativeMode_TrackChangesAndResumeNeverStartCatalogWriterOrTransportRecovery()
+    {
+        var tracks = new TestTrackSource();
+        var transport = new TestMediaTransportController();
+        var endpoint = new TestAudioEndpointController(DefaultDevice, CurrentFormat, [CurrentFormat, LosslessFormat]);
+        var resolves = 0;
+        var resolver = new DelegateResolver((_, _) =>
+        {
+            resolves++;
+            return Task.FromResult<ResolvedAudioFormat?>(CreateResolvedFormat(LosslessFormat));
+        });
+        var logger = new DiagnosticsLogger(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
+        var coordinator = new SwitchingCoordinator(tracks, transport, new ResolverChain([resolver]), endpoint, logger,
+            nativeBoundaryMode: true);
+        try
+        {
+            await coordinator.StartAsync(CreateSettings(), CancellationToken.None);
+            for (var i = 0; i < 10; i++)
+            {
+                tracks.RaiseTrackChanged(CreateTrack($"Native recording {i}"));
+                tracks.RaisePlaybackResumed();
+            }
+            coordinator.GetCurrentTargetDeviceCapabilities(forceRefresh: true);
+            Assert.Equal(0, resolves);
+            Assert.Equal(0, endpoint.TryApplyFormatCallCount);
+            Assert.Empty(endpoint.MuteCalls);
+            Assert.Equal(0, transport.GetPlaybackStateCallCount);
+            Assert.Equal(0, transport.PauseCallCount);
+            Assert.Equal(0, transport.PlayCallCount);
+        }
+        finally { await coordinator.DisposeAsync(); }
+        Assert.True(tracks.Disposed);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

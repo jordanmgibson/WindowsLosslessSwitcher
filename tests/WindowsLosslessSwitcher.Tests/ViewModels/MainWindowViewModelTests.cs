@@ -7,6 +7,34 @@ namespace WindowsLosslessSwitcher.Tests.ViewModels;
 
 public sealed class MainWindowViewModelTests
 {
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void NativeQueueMatching_StartupUsesSavedPreferenceOrCommandLineWithoutChangingPreference(bool saved, bool commandLine)
+    {
+        var viewModel = new MainWindowViewModel();
+        viewModel.InitializeNativeQueueMatching(saved, commandLine);
+
+        Assert.Equal(saved, viewModel.EnableNativeQueueMatching);
+        Assert.Equal(viewModel.IsNativeQueueMatchingAvailable && (saved || commandLine), viewModel.NativeQueueMatchingRequestedAtStartup);
+        Assert.False(viewModel.IsNativeQueueMatchingRestartRequired);
+
+        var runningBackend = viewModel.NativeQueueMatchingRequestedAtStartup;
+        var notifications = new List<string?>();
+        viewModel.PropertyChanged += (_, args) => notifications.Add(args.PropertyName);
+        viewModel.EnableNativeQueueMatching = !saved;
+
+        Assert.Equal(runningBackend, viewModel.NativeQueueMatchingRequestedAtStartup);
+        Assert.True(viewModel.IsNativeQueueMatchingRestartRequired);
+        Assert.Contains(nameof(MainWindowViewModel.EnableNativeQueueMatching), notifications);
+        Assert.Contains(nameof(MainWindowViewModel.IsNativeQueueMatchingRestartRequired), notifications);
+
+        viewModel.EnableNativeQueueMatching = saved;
+        Assert.False(viewModel.IsNativeQueueMatchingRestartRequired);
+    }
+
     [Fact]
     public void NativeCorrection_StatusRefreshPreservesDraftUntilNextTrack()
     {

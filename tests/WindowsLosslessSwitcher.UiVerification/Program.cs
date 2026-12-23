@@ -23,6 +23,7 @@ internal static class Program
             });
         }
         var model = new MainWindowViewModel();
+        model.InitializeNativeQueueMatching(false, false);
         var page = new SwitchingPage { DataContext = model };
         page.Measure(new Size(600, 1600));
         page.Arrange(new Rect(0, 0, 600, 1600));
@@ -33,6 +34,19 @@ internal static class Program
         toggle.SetCurrentValue(ToggleButton.IsCheckedProperty, false);
         toggle.GetBindingExpression(ToggleButton.IsCheckedProperty)!.UpdateSource();
         if (model.RewindAfterFormatSwitch) throw new Exception("Intro toggle did not update the view model.");
+        var nativeToggle = FindToggle(page, nameof(MainWindowViewModel.EnableNativeQueueMatching))
+            ?? throw new Exception("Experimental native queue matching toggle was not found.");
+        nativeToggle.GetBindingExpression(ToggleButton.IsCheckedProperty)!.UpdateTarget();
+        if (nativeToggle.IsChecked != false || nativeToggle.IsEnabled != model.IsNativeQueueMatchingAvailable)
+            throw new Exception("Native preference default or architecture availability binding is incorrect.");
+        nativeToggle.SetCurrentValue(ToggleButton.IsCheckedProperty, true);
+        nativeToggle.GetBindingExpression(ToggleButton.IsCheckedProperty)!.UpdateSource();
+        if (!model.EnableNativeQueueMatching || !model.IsNativeQueueMatchingRestartRequired || model.NativeQueueMatchingRequestedAtStartup)
+            throw new Exception("Native preference must update while preserving the running backend until restart.");
+        nativeToggle.SetCurrentValue(ToggleButton.IsCheckedProperty, false);
+        nativeToggle.GetBindingExpression(ToggleButton.IsCheckedProperty)!.UpdateSource();
+        if (model.IsNativeQueueMatchingRestartRequired)
+            throw new Exception("Restoring the native preference must clear the restart notice.");
         if (!ReleaseRepositoryOptions.IsConfigured) throw new Exception("Upstream update repository must remain configured.");
         model.UpdateStatus(new SwitchingStatus("Resolver: UserVerified", "Test DAC",
             new TrackSnapshot("AppleMusic.exe", null, "Dirty Diana", "Michael Jackson", "Number Ones", "test", DateTimeOffset.UtcNow),
@@ -47,7 +61,7 @@ internal static class Program
         if (model.NativeSampleRateHz != 44100) throw new Exception("Native sample-rate selector did not update the view model.");
         if (!model.SaveNativeFormatCorrectionCommand.CanExecute(null) || model.SourceChipText != "Native correction")
             throw new Exception("Native correction command/source label is unavailable.");
-        Console.WriteLine("PASS: Release WPF settings page loads, intro and native format controls bind both ways, upstream updates remain configured.");
+        Console.WriteLine("PASS: Release WPF settings page loads, intro/native preference/native format controls bind both ways, restart-only backend selection and architecture availability are bound, upstream updates remain configured.");
         model.RewindAfterFormatSwitch = true;
         model.SwitchBitDepth = true;
         model.PreferClosestSampleRateMultiple = true;

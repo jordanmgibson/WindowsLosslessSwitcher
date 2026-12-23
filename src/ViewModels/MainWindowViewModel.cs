@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Windows.Media;
 using WindowsLosslessSwitcher.Models;
 using WindowsLosslessSwitcher.Services;
@@ -18,6 +19,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     private DeviceSelectionMode _selectedMode;
     private string? _selectedDeviceId;
     private bool _launchAtLogin;
+    private bool _enableNativeQueueMatching;
+    private bool _nativeQueueMatchingPreferenceAtStartup;
     private bool _switchBitDepth;
     private bool _rewindAfterFormatSwitch = true;
     private int _nativeSampleRateHz = 96000;
@@ -63,7 +66,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     private SwitchPhase _phase = SwitchPhase.Idle;
     private string _phaseText = "Watching Apple Music media session";
     private bool _isBusyPhase;
-    private string _requestedFormatDisplayText = "—";
+    private string _requestedFormatDisplayText = "Unknown";
     private string _appliedFormatDisplayText = "—";
     private string _sourceChipText = "";
     private string _sourceRawText = "—";
@@ -199,6 +202,39 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     {
         get => _launchAtLogin;
         set => SetField(ref _launchAtLogin, value);
+    }
+
+    public bool EnableNativeQueueMatching
+    {
+        get => _enableNativeQueueMatching;
+        set
+        {
+            if (!SetField(ref _enableNativeQueueMatching, value)) return;
+            OnPropertyChanged(nameof(IsNativeQueueMatchingRestartRequired));
+        }
+    }
+
+    public bool IsNativeQueueMatchingAvailable => OperatingSystem.IsWindows() &&
+        RuntimeInformation.ProcessArchitecture == Architecture.X64 &&
+        RuntimeInformation.OSArchitecture == Architecture.X64;
+
+    public string NativeQueueMatchingAvailabilityText => IsNativeQueueMatchingAvailable
+        ? "Windows x64 only, with a reviewed Apple Music build. Unrecognized builds remain inactive."
+        : "Unavailable on this architecture. Experimental native queue matching requires Windows x64; ARM64 uses standard switching.";
+
+    public bool IsNativeQueueMatchingRestartRequired =>
+        EnableNativeQueueMatching != _nativeQueueMatchingPreferenceAtStartup;
+
+    /// <summary>The backend choice is captured once, before playback services start.</summary>
+    public bool NativeQueueMatchingRequestedAtStartup { get; private set; }
+
+    public void InitializeNativeQueueMatching(bool savedEnabled, bool commandLineRequested)
+    {
+        _nativeQueueMatchingPreferenceAtStartup = savedEnabled;
+        EnableNativeQueueMatching = savedEnabled;
+        NativeQueueMatchingRequestedAtStartup = IsNativeQueueMatchingAvailable &&
+            (savedEnabled || commandLineRequested);
+        OnPropertyChanged(nameof(IsNativeQueueMatchingRestartRequired));
     }
 
     public bool SwitchBitDepth
@@ -616,10 +652,15 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
             : $"{status.Track.Title ?? "Unknown Title"} - {status.Track.Artist ?? "Unknown Artist"}";
         var undetermined = status.RequestedFormat?.Source == AudioFormatSource.TierFallback ||
             status.RequestedFormat?.Confidence == ResolutionConfidence.Tier;
-        RequestedFormatText = undetermined ? "Undetermined"
+        var nativeFormatText = status.NativeQueueRateHz is > 0
+            ? $"{AudioFormatTextFormatter.FormatSampleRate(status.NativeQueueRateHz.Value)} · " +
+                (status.NativeQueueDepth is > 0 ? $"{status.NativeQueueDepth}-bit" : "depth unknown") +
+                (status.NativeQueueConverted ? " (converted)" : "")
+            : null;
+        RequestedFormatText = nativeFormatText ?? (undetermined ? "Undetermined"
             : status.RequestedFormat is null
             ? "-"
-            : $"{AudioFormatTextFormatter.Format(status.RequestedFormat)} ({status.RequestedFormat.Source})";
+            : $"{AudioFormatTextFormatter.Format(status.RequestedFormat)} ({status.RequestedFormat.Source})");
         AppliedFormatText = status.AppliedFormat is null
             ? "-"
             : AudioFormatTextFormatter.Format(status.AppliedFormat);
@@ -627,12 +668,14 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
 
         TrackTitleText = status.Track?.Title is { Length: > 0 } title ? title : "Nothing playing";
         TrackMetaText = BuildTrackMetaText(status.Track);
-        RequestedFormatDisplayText = undetermined ? "Undetermined"
+        RequestedFormatDisplayText = nativeFormatText ?? (undetermined ? "Undetermined"
             : status.RequestedFormat is null
-            ? "—"
-            : AudioFormatTextFormatter.Format(status.RequestedFormat);
-        SourceChipText = BuildSourceChipText(status.RequestedFormat?.Source);
-        SourceRawText = status.RequestedFormat?.Source.ToString() ?? "—";
+            ? "Unknown"
+            : AudioFormatTextFormatter.Format(status.RequestedFormat));
+        SourceChipText = nativeFormatText is not null ? "Native queue" : BuildSourceChipText(status.RequestedFormat?.Source);
+        SourceRawText = nativeFormatText is not null
+            ? status.NativeQueueConverted ? "Native queue (converted)" : "Native queue"
+            : status.RequestedFormat?.Source.ToString() ?? "—";
 
         var phase = DerivePhase(status);
         Phase = phase;
@@ -707,6 +750,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
 
     internal static string BuildPhaseText(SwitchPhase phase, Services.SwitchingStatus status) => phase switch
     {
+        _ when status.ResolverStatusText.StartsWith("Native ", StringComparison.Ordinal) => status.ResolverStatusText,
         SwitchPhase.Idle when status.ResolverStatusText == "Resolver: Deferred until playback" => "Paused — format change will apply on resume",
         SwitchPhase.Idle => "Watching Apple Music media session",
         SwitchPhase.Detecting => "Detecting track format…",

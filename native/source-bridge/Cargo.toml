@@ -1,0 +1,17 @@
+[package]
+name = "apple-source-bridge"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "GPL-3.0-or-later"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+apple-wrapper-probe = { package = "wls-native-protocol", path = "../shared" }
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+minhook = "0.9"
+windows.workspace = true

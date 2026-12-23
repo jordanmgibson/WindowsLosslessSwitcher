@@ -1,0 +1,11 @@
+[package]
+name = "wls-native-protocol"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "GPL-3.0-or-later"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+plist = { version = "=1.10.5", default-features = false, features = ["enable_unstable_features_that_may_break_with_minor_version_bumps"] }
