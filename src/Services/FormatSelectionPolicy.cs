@@ -67,8 +67,8 @@ public static class FormatSelectionPolicy
         // When the allow-list forces a clamp, prefer the closest same-family rate (repeated ÷2:
         // 176400 → 88200 → 44100) over the arithmetically nearest one: 88.2 kHz clamped to 96
         // resamples at a messy non-integer ratio, while 44.1 is an exact half. Deliberately gated
-        // to the allow-list path — without a list, bandwidth wins over family (a 176.4 file on a
-        // 44.1/96 device should land on 96, not divide down to 44.1).
+        // to the allow-list path — without a list or the explicit related-rate preference below,
+        // bandwidth wins over family (a 176.4 file on a 44.1/96 device lands on 96).
         if (allowListApplied && selectedSampleRate != requestedFormat.SampleRateHz)
         {
             var familyRate = requestedFormat.SampleRateHz;
@@ -84,13 +84,18 @@ public static class FormatSelectionPolicy
         }
 
         if (preferClosestSampleRateMultiple &&
-            selectedSampleRate != requestedFormat.SampleRateHz &&
-            requestedFormat.SampleRateHz % 2 == 0)
+            selectedSampleRate != requestedFormat.SampleRateHz)
         {
-            var halfRate = requestedFormat.SampleRateHz / 2;
-            if (supportedSampleRates.Contains(halfRate))
+            // Half-rate is not always available. Honor the opt-in preference
+            // for any supported integer divisor, keeping the highest rate.
+            var relatedRate = supportedSampleRates
+                .Where(rate => rate > 0 && rate < requestedFormat.SampleRateHz &&
+                    requestedFormat.SampleRateHz % rate == 0)
+                .OrderByDescending(rate => rate)
+                .FirstOrDefault();
+            if (relatedRate > 0)
             {
-                selectedSampleRate = halfRate;
+                selectedSampleRate = relatedRate;
             }
         }
 

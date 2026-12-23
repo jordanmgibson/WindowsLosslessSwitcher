@@ -108,8 +108,8 @@ Settings are stored at `%APPDATA%\WindowsLosslessSwitcher\settings.json`. The ca
   // Accepted values: 16 or 24.
   "defaultBitDepth": 24,
 
-  // When true, prefer the nearest sample-rate multiple of the source format over an exact match.
-  // Useful for DACs that handle 44.1/88.2/176.4 kHz more cleanly than mixed-rate output.
+  // When true and the exact rate is unsupported, prefer the highest supported integer divisor.
+  // For example, 176.4 kHz can fall back to 44.1 kHz when 88.2 kHz is unavailable.
   "preferClosestSampleRateMultiple": false,
 
   // Optional allow-list of sample rates (Hz) your physical hardware accepts. When set, resolved
