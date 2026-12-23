@@ -614,6 +614,206 @@ public sealed class AppleMusicCatalogResolverTests
         Assert.Equal("Wanted Album", match.Value.Album);
     }
 
+    [Theory]
+    [InlineData(null)] // Non-success HTTP responses are represented by null by SendAsync.
+    [InlineData("   ")]
+    [InlineData("{\"errors\":[{\"status\":\"429\"}]}")]
+    [InlineData("{\"errors\":[{\"status\":\"503\"}],\"results\":{\"songs\":{\"data\":[]}}}")]
+    [InlineData("{}")]
+    [InlineData("[]")]
+    [InlineData("{\"results\":null}")]
+    [InlineData("{\"results\":{\"songs\":null}}")]
+    [InlineData("{\"results\":{\"songs\":{}}}")]
+    [InlineData("{\"results\":{\"songs\":{\"data\":{}}}}")]
+    [InlineData("{\"results\":{\"songs\":{\"data\":[{}]}}}")]
+    [InlineData("{\"results\":{\"songs\":{\"data\":[{\"id\":\"1\",\"attributes\":{}}]}}}")]
+    [InlineData("{\"results\":{\"songs\":{\"data\":[null]}}}")]
+    [InlineData("not json")]
+    public async Task ResolveAsync_IncompleteSearch_DoesNotCacheNoMatchAndRetries(string? failedResponse)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "WindowsLosslessSwitcher.Tests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var logger = new DiagnosticsLogger(directory);
+            var store = new FormatCacheStore(Path.Combine(directory, "format-cache.json"), logger);
+            var searches = 0;
+            var failing = true;
+            var resolver = new AppleMusicCatalogResolver(logger, store, (request, _) =>
+            {
+                if (request.RequestUri!.AbsolutePath.Contains("/search", StringComparison.Ordinal))
+                {
+                    searches++;
+                    return Task.FromResult(failing ? failedResponse : BuildSearchResponse("Track", "Artist", "Album"));
+                }
+
+                return Task.FromResult<string?>(BuildResolutionResponse(request));
+            }, "us");
+            var track = CreateTrack("Track", "Artist");
+            var key = FormatCacheKey.Create("us", track);
+
+            Assert.Null(await resolver.ResolveAsync(track, CancellationToken.None));
+            Assert.False(store.TryGet(key, out _));
+            var failedSearches = searches;
+            Assert.True(failedSearches > 0);
+
+            failing = false;
+            var recovered = await resolver.ResolveAsync(track, CancellationToken.None);
+
+            Assert.NotNull(recovered);
+            Assert.Equal(44100, recovered.SampleRateHz);
+            Assert.True(searches > failedSearches);
+            Assert.True(store.TryGet(key, out var entry));
+            Assert.False(entry!.NoMatch);
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("{\"results\":{}}")]
+    [InlineData("{\"results\":{\"songs\":{\"data\":[]}}}")]
+    public async Task ResolveAsync_CompleteEmptySearch_CachesNoMatch(string response)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "WindowsLosslessSwitcher.Tests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var logger = new DiagnosticsLogger(directory);
+            var store = new FormatCacheStore(Path.Combine(directory, "format-cache.json"), logger);
+            var searches = 0;
+            var resolver = new AppleMusicCatalogResolver(logger, store, (request, _) =>
+            {
+                if (request.RequestUri!.AbsolutePath.Contains("/search", StringComparison.Ordinal))
+                {
+                    searches++;
+                    return Task.FromResult<string?>(response);
+                }
+
+                return Task.FromResult<string?>(BuildResolutionResponse(request));
+            }, "us");
+            var track = CreateTrack("Track", "Artist");
+
+            Assert.Null(await resolver.ResolveAsync(track, CancellationToken.None));
+            Assert.True(store.TryGet(FormatCacheKey.Create("us", track), out var entry));
+            Assert.True(entry!.NoMatch);
+            var completedSearches = searches;
+            Assert.Null(await resolver.ResolveAsync(track, CancellationToken.None));
+            Assert.Equal(completedSearches, searches);
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task SearchBestMatchAsync_FailedQueryThenEmptyResults_IsNotAnAuthoritativeNoMatch()
+    {
+        var searches = 0;
+        var resolver = CreateResolver((_, _) => Task.FromResult<string?>(
+            ++searches == 1 ? null : "{\"results\":{\"songs\":{\"data\":[]}}}"));
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => resolver.SearchBestMatchAsync(
+            CreateTrack("Track", "Artist"), "fake-token", CancellationToken.None));
+        Assert.True(searches > 1);
+    }
+
+    [Fact]
+    public async Task SearchBestMatchAsync_FailedQueryThenMatch_ReturnsMatch()
+    {
+        var searches = 0;
+        var resolver = CreateResolver((_, _) => Task.FromResult<string?>(
+            ++searches == 1 ? null : BuildSearchResponse("Track", "Artist", "Album")));
+
+        var match = await resolver.SearchBestMatchAsync(CreateTrack("Track", "Artist"), "fake-token", CancellationToken.None);
+
+        Assert.NotNull(match);
+        Assert.Equal("Track", match.Value.Title);
+        Assert.Equal(2, searches);
+    }
+
+    [Fact]
+    public async Task SearchBestMatchAsync_MalformedItemBesideValidMatch_ReturnsMatch()
+    {
+        var response = BuildSearchResponse("Track", "Artist", "Album").Replace("\"data\":[", "\"data\":[null,", StringComparison.Ordinal);
+        var resolver = CreateResolver((_, _) => Task.FromResult<string?>(response));
+
+        var match = await resolver.SearchBestMatchAsync(CreateTrack("Track", "Artist"), "fake-token", CancellationToken.None);
+
+        Assert.NotNull(match);
+        Assert.Equal("12345", match.Value.Id);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ResolveAsync_CancelledSearch_PropagatesCancellationAndDoesNotCacheNoMatch(bool senderThrows)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "WindowsLosslessSwitcher.Tests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            using var cancellation = new CancellationTokenSource();
+            var logger = new DiagnosticsLogger(directory);
+            var store = new FormatCacheStore(Path.Combine(directory, "format-cache.json"), logger);
+            var resolver = new AppleMusicCatalogResolver(logger, store, (request, token) =>
+            {
+                if (request.RequestUri!.AbsolutePath.Contains("/search", StringComparison.Ordinal))
+                {
+                    cancellation.Cancel();
+                    if (senderThrows) token.ThrowIfCancellationRequested();
+                    return Task.FromResult<string?>("{\"results\":{}}");
+                }
+
+                return Task.FromResult<string?>(BuildResolutionResponse(request));
+            }, "us");
+            var track = CreateTrack("Track", "Artist");
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => resolver.ResolveAsync(track, cancellation.Token));
+            Assert.False(store.TryGet(FormatCacheKey.Create("us", track), out _));
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ResolveAsync_AlreadyCancelledCachedNoMatch_PropagatesCancellation()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "WindowsLosslessSwitcher.Tests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var logger = new DiagnosticsLogger(directory);
+            var store = new FormatCacheStore(Path.Combine(directory, "format-cache.json"), logger);
+            var track = CreateTrack("Track", "Artist");
+            Assert.True(store.StoreNoMatch(FormatCacheKey.Create("us", track)));
+            var resolver = new AppleMusicCatalogResolver(logger, store, (_, _) =>
+                throw new InvalidOperationException("A cancelled cache hit must not send a request."), "us");
+            using var cancellation = new CancellationTokenSource();
+            cancellation.Cancel();
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => resolver.ResolveAsync(track, cancellation.Token));
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    private static string BuildResolutionResponse(HttpRequestMessage request)
+    {
+        var uri = request.RequestUri!;
+        if (uri.AbsolutePath.EndsWith("browse", StringComparison.Ordinal))
+            return "<script src=\"/assets/index-test.js\"></script>";
+        if (uri.AbsolutePath.Contains("/songs/", StringComparison.Ordinal))
+            return """{"data":[{"id":"12345","attributes":{"extendedAssetUrls":{"enhancedHls":"https://example.test/manifest"},"audioTraits":["lossless"]}}]}""";
+        if (uri.Host == "example.test")
+            return "#EXT-X-MEDIA:TYPE=AUDIO,SAMPLE-RATE=44100,BIT-DEPTH=16";
+        var payload = Base64UrlEncode(JsonSerializer.Serialize(new { exp = DateTimeOffset.UtcNow.AddHours(6).ToUnixTimeSeconds() }));
+        return $"var token='eyJhbGciOiJFUzI1NiJ9.{payload}.sig';";
+    }
+
     private static AppleMusicCatalogResolver CreateResolver(
         Func<HttpRequestMessage, CancellationToken, Task<string?>> sendAsync) =>
         new(CreateLogger(), sendAsync, "us");

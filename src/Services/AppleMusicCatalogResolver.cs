@@ -140,6 +140,7 @@ public sealed class AppleMusicCatalogResolver : IFormatResolver
 
     public async Task<ResolvedAudioFormat?> ResolveAsync(TrackSnapshot track, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(track.Title) || string.IsNullOrWhiteSpace(track.Artist))
         {
             return null;
@@ -330,6 +331,7 @@ public sealed class AppleMusicCatalogResolver : IFormatResolver
         CancellationToken cancellationToken)
     {
         CatalogSongMatch? bestMatch = null;
+        var searchIncomplete = false;
         _logger.Verbose(
             $"Catalog resolver searching storefront '{_storefront}' for {track.UniqueKey}: " +
             $"title='{track.Title}', artist='{track.Artist}', album='{track.Album}'.");
@@ -347,32 +349,24 @@ public sealed class AppleMusicCatalogResolver : IFormatResolver
                 cancellationToken);
             if (string.IsNullOrWhiteSpace(json))
             {
+                searchIncomplete = true;
                 _logger.Verbose($"Catalog resolver query '{attempt.Name}' (term='{attempt.Query}') returned no response for {track.UniqueKey}.");
                 continue;
             }
 
-            using var document = JsonDocument.Parse(json);
-            if (!document.RootElement.TryGetProperty("results", out var results) ||
-                !results.TryGetProperty("songs", out var songs) ||
-                !songs.TryGetProperty("data", out var data))
+            if (!TryReadSearchResults(json, out var matches))
             {
-                _logger.Verbose($"Catalog resolver query '{attempt.Name}' (term='{attempt.Query}') returned 0 song results for {track.UniqueKey}.");
-                continue;
+                searchIncomplete = true;
+                _logger.Verbose($"Catalog resolver query '{attempt.Name}' returned an incomplete or unusable response for {track.UniqueKey}.");
             }
 
             // Score every raw result up front so we can log the top candidates with their scores —
             // including negative (hard-rejected) ones. Without this, a 100% miss is indistinguishable
             // from "Apple returned nothing", which is exactly what we need to tell apart.
             var rawCandidates = new List<(CatalogSongMatch Match, int Score)>();
-            foreach (var item in data.EnumerateArray())
+            foreach (var match in matches)
             {
-                var match = CatalogSongMatch.FromJson(item);
-                if (match is null)
-                {
-                    continue;
-                }
-
-                rawCandidates.Add((match.Value, ScoreMatch(track, match.Value.Title, match.Value.Artist, match.Value.Album)));
+                rawCandidates.Add((match, ScoreMatch(track, match.Title, match.Artist, match.Album)));
             }
 
             var topCandidates = rawCandidates
@@ -381,7 +375,7 @@ public sealed class AppleMusicCatalogResolver : IFormatResolver
                 .Select(candidate =>
                     $"\"{candidate.Match.Title}\" / \"{candidate.Match.Artist}\" / \"{candidate.Match.Album}\" (score={candidate.Score})");
             _logger.Verbose(
-                $"Catalog resolver query '{attempt.Name}' (term='{attempt.Query}') returned {data.GetArrayLength()} result(s) for {track.UniqueKey}; " +
+                $"Catalog resolver query '{attempt.Name}' (term='{attempt.Query}') returned {matches.Count} usable result(s) for {track.UniqueKey}; " +
                 $"top: {(rawCandidates.Count == 0 ? "none" : string.Join("; ", topCandidates))}.");
 
             CatalogSongMatch? bestAttemptMatch = null;
@@ -436,7 +430,70 @@ public sealed class AppleMusicCatalogResolver : IFormatResolver
                 $"{bestMatch.Value.Title} / {bestMatch.Value.Artist} (score={bestMatch.Value.Score}, required={MinimumAcceptedScore}).");
         }
 
+        if (searchIncomplete)
+        {
+            // A failed query may have contained the recording we needed. Keep it retryable rather
+            // than persisting a 30-day no-match, while still accepting matches from usable queries.
+            throw new HttpRequestException("Catalog search did not complete successfully.");
+        }
+
         return null;
+    }
+
+    private static bool TryReadSearchResults(string json, out List<CatalogSongMatch> matches)
+    {
+        matches = new List<CatalogSongMatch>();
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object ||
+                !root.TryGetProperty("results", out var results) ||
+                results.ValueKind != JsonValueKind.Object)
+            {
+                return false;
+            }
+
+            var complete = !root.TryGetProperty("errors", out _);
+            // Apple may omit the songs section entirely for a successful empty search.
+            if (!results.TryGetProperty("songs", out var songs))
+            {
+                return complete && !results.EnumerateObject().Any();
+            }
+
+            if (songs.ValueKind != JsonValueKind.Object ||
+                !songs.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
+            {
+                return false;
+            }
+
+            foreach (var item in data.EnumerateArray())
+            {
+                try
+                {
+                    var match = CatalogSongMatch.FromJson(item);
+                    if (match is null || string.IsNullOrWhiteSpace(match.Value.Id) ||
+                        string.IsNullOrWhiteSpace(match.Value.Title) || string.IsNullOrWhiteSpace(match.Value.Artist))
+                    {
+                        complete = false;
+                        continue;
+                    }
+
+                    matches.Add(match.Value);
+                }
+                catch (InvalidOperationException)
+                {
+                    // A malformed item must not hide a valid match elsewhere in this response.
+                    complete = false;
+                }
+            }
+
+            return complete;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     internal async Task<CatalogSongDetail?> GetSongDetailAsync(
@@ -512,7 +569,9 @@ public sealed class AppleMusicCatalogResolver : IFormatResolver
             }
         }
 
-        return await _sendAsync(request, cancellationToken);
+        var response = await _sendAsync(request, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        return response;
     }
 
     private static async Task<string?> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
