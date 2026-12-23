@@ -203,6 +203,35 @@ See [DEVELOPMENT.md](DEVELOPMENT.md) for the architecture and [CONTRIBUTING.md](
 
 See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the full list of third-party components and their licenses.
 
+## Local download planning
+
+Settings > Switching > **Saved download plans** opens a local intent viewer. Read,
+pause, resume and cancel affect the saved plan only; they do not start, pause,
+cancel, remove or replace an Apple Music download. The window reads its journal
+only when **Read plans** is selected, and saves no account credentials or tokens.
+
+The pure `DownloadUpgradePlanner` service accepts separately collected evidence.
+It requires matching opaque account, library, catalog and storefront bindings;
+session and account-bound cloud-access evidence no older than 30 seconds; known
+playback/local state; eligible Wi-Fi; and a verified stereo encoding variant
+within the independently selected quality ceiling. Unknown conditions block.
+Currently playing songs are excluded, and ALAC upgrades must preserve or increase
+both bit depth and sample rate. Incomparable variants require an explicit choice.
+A catalog quality tier or an Apple quality setting never supplies actual track
+resolution.
+
+`DownloadIntentStore` persists bounded local metadata with a separate process
+lock and flushed atomic journal replacement. Exact intentions deduplicate without
+silently weakening their network policy. Reopened running attempts become
+`Uncertain`; local commands cannot rearm them. Invalid journals are preserved and
+reported instead of being silently discarded.
+
+This contribution provides planning and durable intent services, plus the saved
+plan viewer. It has no trusted native evidence collector, automatic enqueue path,
+download executor, replacement transaction or account-migration feature. The
+viewer initially contains no plans. Tests and the offscreen UI verification use
+synthetic bindings and temporary journals, never the user's account or library.
+
 ## License
 
 Windows Lossless Switcher is licensed under `GPL-3.0-or-later`. See [LICENSE](LICENSE).

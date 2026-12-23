@@ -19,6 +19,27 @@ internal static class DesignVerification
     {
         var output = Path.GetFullPath("artifacts/ui-verification");
         Directory.CreateDirectory(output);
+        // Static fixture only: constructing/measuring this window must never click Read plans
+        // or inspect the user's journal, Apple Music, accounts, network or audio services.
+        var plans = new DownloadPlansWindow();
+        var plansContent = (FrameworkElement)plans.Content;
+        var plansRoot = new Border();
+        plans.Content = plansRoot;
+        plansRoot.Child = plansContent; // Include the window's content margin in the offscreen bitmap.
+        var list = (ListView)plans.FindName("Plans");
+        if (list.ItemsSource is not null) throw new Exception("Download plans were read automatically.");
+        list.ItemsSource = new[]
+        {
+            new DownloadPlanningIntent(Guid.NewGuid(), new("fixture-account", "fixture-library", "12345", "us"),
+                new(DownloadPlanningCodec.Alac, 24, 96000), null, true, DownloadPlanningIntentState.Pending,
+                DateTimeOffset.UnixEpoch.AddDays(1), DateTimeOffset.UnixEpoch.AddDays(1)),
+        };
+        Layout(plansRoot, 760, 500);
+        Render(plansRoot, Path.Combine(output, "download-plans.png"), 1);
+        if (list.Items.Count != 1 || list.ActualWidth < 400) throw new Exception("Download plan fixture did not render.");
+        var planStatus = (TextBlock)plans.FindName("PlanStatus");
+        if (planStatus.ActualHeight <= 0 || planStatus.TransformToAncestor(plansRoot).TransformBounds(new Rect(planStatus.RenderSize)).Bottom > 500)
+            throw new Exception("The local download-plan status is clipped.");
         model.ReplaceDevices([new AudioDeviceInfo("test-dac", "Test DAC", true)]);
         model.UpdateActiveTargetCapabilities(new CurrentTargetDeviceCapabilitiesSnapshot(
             "Test DAC", [new AudioFormatCandidate(44100, 16, 2), new AudioFormatCandidate(96000, 24, 2)]));
@@ -84,6 +105,7 @@ internal static class DesignVerification
         Render(heroRoot, Path.Combine(output, "main-compact-200dpi.png"), 2);
         hero.AllowCloseAndClose();
         settings.AllowCloseAndClose();
+        plans.Close();
         Console.WriteLine("PASS: Five settings pages at 760/920 DIP, compact main window, 200% raster output, light/dark/contrast palettes, control bounds and accessibility names.");
         Console.WriteLine("UI previews: " + output);
     }

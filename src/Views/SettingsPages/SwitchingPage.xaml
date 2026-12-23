@@ -7,6 +7,13 @@
   <StackPanel>
     <TextBlock Text="Switching" FontSize="{StaticResource Nocturne.FontSize.Heading}" FontWeight="SemiBold" TextWrapping="Wrap" />
     <TextBlock Margin="0,8,0,12" Text="Match the output device to each track’s audio format." TextWrapping="Wrap" Foreground="{DynamicResource Nocturne.Brush.Text55}" />
+    <Border Style="{StaticResource Nocturne.SettingsGroup}">
+      <StackPanel>
+        <TextBlock Text="Download planning" FontWeight="SemiBold" TextWrapping="Wrap" />
+        <TextBlock Margin="0,8,0,0" Text="View local intentions. Apple Music transfers and automatic upgrades are unavailable." TextWrapping="Wrap" Foreground="{DynamicResource Nocturne.Brush.Text55}" />
+        <Button Margin="0,12,0,0" HorizontalAlignment="Left" Content="Saved download plans" Click="OpenDownloadPlans" AutomationProperties.Name="Saved download plans" Style="{StaticResource Nocturne.Button.Ghost}" />
+      </StackPanel>
+    </Border>
     <TextBlock Text="Output device" Style="{StaticResource Nocturne.Kicker}" TextWrapping="Wrap" />
     <Border Style="{StaticResource Nocturne.SettingsGroup}">
       <StackPanel>
