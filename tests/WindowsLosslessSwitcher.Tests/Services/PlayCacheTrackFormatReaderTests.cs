@@ -168,6 +168,38 @@ public sealed class PlayCacheTrackFormatReaderTests : IDisposable
     }
 
     [Fact]
+    public void LockedAlacCookie_IsRetriedWithoutCachingLegacyDepth()
+    {
+        var path = CreateCacheFile($"{LibraryId}\\Downloads\\My Song _ My Album.tmp\\download.m4a");
+        File.WriteAllBytes(path, AlacBitDepthReaderTests.BuildAlacFile(24, legacySampleSize: 16));
+        var length = new FileInfo(path).Length;
+        var writeTime = File.GetLastWriteTimeUtc(path);
+        var probe = new AlacCookieProbe();
+        var reader = CreateReader(probe);
+        var track = CreateTrack(title: "My Song");
+
+        LocalTrackFileFormat? lockedResult;
+        using (var holder = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            lockedResult = reader.TryReadFormat(track);
+        }
+
+        // Unlocking does not change the cache key. A transient cookie-read failure must
+        // therefore leave no cached AAC/16 result for this later lookup to reuse.
+        var retried = reader.TryReadFormat(track);
+        Assert.Equal(length, new FileInfo(path).Length);
+        Assert.Equal(writeTime, File.GetLastWriteTimeUtc(path));
+        Assert.Null(lockedResult);
+        Assert.NotNull(retried);
+        Assert.Equal("ALAC", retried!.Codec);
+        Assert.Equal(24, retried.BitDepth);
+
+        var probeCount = probe.ProbeCount;
+        Assert.NotNull(reader.TryReadFormat(track));
+        Assert.Equal(probeCount, probe.ProbeCount);
+    }
+
+    [Fact]
     public void FreshCacheInfoEntry_ResolvesFileByCloudIdSuffix()
     {
         // cloud-id 304158 = 0x4A41E -> file suffix 000000000004A41E.
@@ -235,7 +267,7 @@ public sealed class PlayCacheTrackFormatReaderTests : IDisposable
         Assert.Empty(probe.ProbeCounts);
     }
 
-    private PlayCacheTrackFormatReader CreateReader(StubProbe probe)
+    private PlayCacheTrackFormatReader CreateReader(IAudioFileMetadataProbe probe)
     {
         var logger = new DiagnosticsLogger(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
         return new PlayCacheTrackFormatReader(_cacheDirectory, probe, logger);
@@ -302,6 +334,20 @@ public sealed class PlayCacheTrackFormatReaderTests : IDisposable
             album,
             "test",
             detectedAtUtc ?? DateTimeOffset.UtcNow);
+
+    // Models TagLib having read the legacy sample-entry depth before Apple Music locks
+    // the file for the separate ALAC-cookie read; no race or real audio hardware is needed.
+    private sealed class AlacCookieProbe : IAudioFileMetadataProbe
+    {
+        public int ProbeCount { get; private set; }
+
+        public AudioFileProbeResult? Probe(string filePath)
+        {
+            ProbeCount++;
+            var (codec, bitDepth) = TagLibAudioFileMetadataProbe.ResolveCodecAndDepth(filePath, 16);
+            return new AudioFileProbeResult(96000, bitDepth, codec);
+        }
+    }
 
     private sealed class StubProbe : IAudioFileMetadataProbe
     {

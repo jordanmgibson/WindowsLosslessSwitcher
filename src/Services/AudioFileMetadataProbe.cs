@@ -60,13 +60,15 @@ public sealed class TagLibAudioFileMetadataProbe : IAudioFileMetadataProbe
     // TagLib reads MP4 bit depth from the legacy sample-entry samplesize field (often 16 even for
     // 24-bit ALAC) and reports 0 for AAC, so for .m4a we consult the ALAC magic cookie: a value
     // there means the stream is lossless ALAC and gives its true depth; its absence means AAC.
-    private static (string? Codec, int BitDepth) ResolveCodecAndDepth(string filePath, int taglibBitDepth)
+    internal static (string? Codec, int BitDepth) ResolveCodecAndDepth(string filePath, int taglibBitDepth)
     {
         var extension = System.IO.Path.GetExtension(filePath);
 
         if (string.Equals(extension, ".m4a", StringComparison.OrdinalIgnoreCase))
         {
-            var alacDepth = TryReadAlacBitDepth(filePath);
+            // A failed second read is not evidence of AAC. Let transient access errors
+            // reach the caller so it retries instead of caching TagLib's legacy depth.
+            var alacDepth = AlacBitDepthReader.TryReadBitDepth(filePath);
             return alacDepth is int depth ? ("ALAC", depth) : ("AAC", taglibBitDepth);
         }
 
@@ -80,24 +82,6 @@ public sealed class TagLibAudioFileMetadataProbe : IAudioFileMetadataProbe
             _ => null,
         };
         return (codec, taglibBitDepth);
-    }
-
-    private static int? TryReadAlacBitDepth(string filePath)
-    {
-        try
-        {
-            return AlacBitDepthReader.TryReadBitDepth(filePath);
-        }
-        catch (System.IO.IOException)
-        {
-            // File momentarily locked: keep TagLib's value for this lookup rather than failing the
-            // whole probe (a later lookup re-reads once the file is free).
-            return null;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return null;
-        }
     }
 
     // Apple Music keeps the playing PlayCache file open with write access, so the read stream must
