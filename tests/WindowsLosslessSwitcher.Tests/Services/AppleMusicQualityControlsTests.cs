@@ -79,13 +79,15 @@ public sealed class AppleMusicQualityControlsTests
     }
 
     [Theory]
-    [MemberData(nameof(InterveningChanges))]
-    public async Task RestoreRefusesInterveningSettingsOrProcessChangesAndRetainsEvidence(string changed)
+    [InlineData("streaming")]
+    [InlineData("download")]
+    [InlineData("toggle")]
+    public async Task RestoreRefusesInterveningSettingsAndRetainsEvidence(string changed)
     {
         using var fixture = new Fixture();
         var preview = await fixture.Service.PreviewAsync(AppleMusicQualityTarget.Streaming, AppleMusicQualityTier.HiResLossless);
         await fixture.Service.ApplyAsync(preview);
-        fixture.Worker.Current = Change(fixture.Worker.Current, changed);
+        fixture.Worker.Current = Change(Change(fixture.Worker.Current, "start"), changed);
         var journal = File.ReadAllText(fixture.Path);
         await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Service.RestoreAsync());
         Assert.Equal(1, fixture.Worker.Writes);
@@ -93,17 +95,101 @@ public sealed class AppleMusicQualityControlsTests
     }
 
     [Theory]
-    [MemberData(nameof(InterveningChanges))]
-    public async Task KeepRefusesInterveningSettingsOrProcessChangesAndRetainsEvidence(string changed)
+    [InlineData("streaming")]
+    [InlineData("download")]
+    [InlineData("toggle")]
+    public async Task KeepRefusesInterveningSettingsAndRetainsEvidence(string changed)
     {
         using var fixture = new Fixture();
         var preview = await fixture.Service.PreviewAsync(AppleMusicQualityTarget.Streaming, AppleMusicQualityTier.HiResLossless);
         await fixture.Service.ApplyAsync(preview);
-        fixture.Worker.Current = Change(fixture.Worker.Current, changed);
+        fixture.Worker.Current = Change(Change(fixture.Worker.Current, "start"), changed);
         var journal = File.ReadAllText(fixture.Path);
         await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Service.KeepChangesAsync());
         Assert.Equal(1, fixture.Worker.Writes);
         Assert.Equal(journal, File.ReadAllText(fixture.Path));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task RestartBetweenApplyAndRecoveryDoesNotLockOutNextEdit(bool keep, bool reusePid)
+    {
+        using var fixture = new Fixture();
+        var change = await fixture.Service.PreviewAsync(AppleMusicQualityTarget.Download, AppleMusicQualityTier.HighQuality);
+        await fixture.Service.ApplyAsync(change);
+        var restarted = fixture.Worker.Current with
+        {
+            ProcessId = reusePid ? change.Before.ProcessId : change.Before.ProcessId + 1,
+            ProcessStartedUtcTicks = change.Before.ProcessStartedUtcTicks + 100,
+        };
+        fixture.Worker.Current = restarted;
+        var reopened = new AppleMusicQualityControls(fixture.Path, fixture.Worker);
+        var recovered = keep ? await reopened.KeepChangesAsync() : await reopened.RestoreAsync();
+        Assert.Equal((keep ? change.Expected : change.Before).Download, recovered.Download);
+        Assert.Equal(change.Before.Streaming, recovered.Streaming);
+        Assert.Equal(restarted.ProcessStartedUtcTicks, recovered.ProcessStartedUtcTicks);
+        Assert.Equal(restarted.ProcessId, recovered.ProcessId);
+        Assert.Equal(keep ? 1 : 2, fixture.Worker.Writes);
+        Assert.False(reopened.HasRecoveryJournal);
+
+        var next = await reopened.PreviewAsync(AppleMusicQualityTarget.Streaming, AppleMusicQualityTier.Lossless);
+        Assert.Equal(next.Expected.Streaming, (await reopened.ApplyAsync(next)).Streaming);
+    }
+
+    [Fact]
+    public async Task AlreadyRestoredAfterRestartClearsJournalWithoutAWrite()
+    {
+        using var fixture = new Fixture();
+        var change = await fixture.Service.PreviewAsync(AppleMusicQualityTarget.Streaming, AppleMusicQualityTier.Lossless);
+        await fixture.Service.ApplyAsync(change);
+        fixture.Worker.Current = Change(change.Before, "start");
+        Assert.Equal(fixture.Worker.Current, await fixture.Service.RestoreAsync());
+        Assert.Equal(1, fixture.Worker.Writes);
+        Assert.False(fixture.Service.HasRecoveryJournal);
+    }
+
+    [Fact]
+    public async Task RestartDuringRestoreReadbackKeepsJournal()
+    {
+        using var fixture = new Fixture();
+        var change = await fixture.Service.PreviewAsync(AppleMusicQualityTarget.Streaming, AppleMusicQualityTier.Lossless);
+        await fixture.Service.ApplyAsync(change);
+        fixture.Worker.Current = Change(fixture.Worker.Current, "pid");
+        fixture.Worker.AfterMutation = snapshot => Change(snapshot, "start");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Service.RestoreAsync());
+        Assert.True(fixture.Service.HasRecoveryJournal);
+    }
+
+    [Fact]
+    public async Task PartialJournalWriteIsNeverPublishedOrLeftBlockingNextApply()
+    {
+        using var fixture = new Fixture();
+        Assert.Throws<IOException>(() => AppleMusicQualityControls.PublishJournal(fixture.Path, stream =>
+        {
+            stream.WriteByte((byte)'{');
+            stream.Flush();
+            Assert.False(File.Exists(fixture.Path));
+            throw new IOException("Simulated disk-full write");
+        }));
+        Assert.Empty(Directory.GetFiles(System.IO.Path.GetDirectoryName(fixture.Path)!));
+        var change = await fixture.Service.PreviewAsync(AppleMusicQualityTarget.Download, AppleMusicQualityTier.HighQuality);
+        await fixture.Service.ApplyAsync(change);
+        Assert.Equal(1, fixture.Worker.Writes);
+    }
+
+    [Fact]
+    public async Task JournalAppearingBeforePublishIsNotOverwrittenAndProviderIsNotMutated()
+    {
+        using var fixture = new Fixture();
+        var change = await fixture.Service.PreviewAsync(AppleMusicQualityTarget.Streaming, AppleMusicQualityTier.Lossless);
+        fixture.Worker.BeforeRead = () => { File.WriteAllText(fixture.Path, "existing evidence"); return Task.CompletedTask; };
+        await Assert.ThrowsAsync<IOException>(() => fixture.Service.ApplyAsync(change));
+        Assert.Equal("existing evidence", File.ReadAllText(fixture.Path));
+        Assert.Empty(Directory.GetFiles(System.IO.Path.GetDirectoryName(fixture.Path)!, "*.tmp"));
+        Assert.Equal(0, fixture.Worker.Writes);
     }
 
     [Fact]
@@ -405,6 +491,8 @@ public sealed class AppleMusicQualityControlsTests
                 if (BeforeRead is not null) await BeforeRead();
                 return Current;
             }
+            // Exercise the real worker's journal authorization even when UI Automation isn't running.
+            AppleMusicQualityControls.ValidateJournaledWrite(request);
             // Tests assert durable ORIGINAL AND EXPECTED snapshots exist BEFORE the mutation.
             Assert.NotNull(request.JournalPath);
             using (var journal = JsonDocument.Parse(File.ReadAllText(request.JournalPath)))

@@ -21,7 +21,7 @@ public partial class AppleMusicQualityWindow : Window
         StreamingChoice.DisplayMemberPath = DownloadChoice.DisplayMemberPath = nameof(QualityChoice.Label);
         StreamingChoice.SelectedValuePath = DownloadChoice.SelectedValuePath = nameof(QualityChoice.Tier);
         StreamingChoice.SelectedValue = DownloadChoice.SelectedValue = AppleMusicQualityTier.HiResLossless;
-        if (_quality.HasRecoveryJournal) StateText.Text = "Previous preference changes have recovery evidence. Restore them before making another change.";
+        if (_quality.HasRecoveryJournal) StateText.Text = "A previous change is recorded. Keep the verified settings or restore the originals before making another change.";
         Closing += OnClosing;
     }
     private sealed record QualityChoice(AppleMusicQualityTier Tier, string Label)

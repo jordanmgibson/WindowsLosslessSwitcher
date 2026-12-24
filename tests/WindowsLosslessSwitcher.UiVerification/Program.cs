@@ -24,6 +24,11 @@ internal static class Program
         }
         var model = new MainWindowViewModel();
         var page = new SwitchingPage { DataContext = model };
+        var qualitySection = ((StackPanel)page.Content).Children.OfType<Expander>()
+            .Single(section => section.Content is Panel panel && panel.Children.OfType<Button>()
+                .Any(button => button.Content is "Apple Music quality preferences"));
+        if (qualitySection.IsExpanded)
+            throw new Exception("Experimental quality controls should start collapsed.");
         page.Measure(new Size(600, 1600));
         page.Arrange(new Rect(0, 0, 600, 1600));
         page.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);

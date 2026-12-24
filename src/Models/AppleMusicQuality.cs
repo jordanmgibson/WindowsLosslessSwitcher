@@ -31,9 +31,12 @@ public sealed record AppleMusicQualitySnapshot(
     int ProcessId, long ProcessStartedUtcTicks, string Streaming, string Download, bool LosslessEnabled)
 {
     public AppleMusicProcessingPreferences Processing { get; init; } = new();
-    public bool SameQualityState(AppleMusicQualitySnapshot? other) => other is not null &&
-        ProcessId == other.ProcessId && ProcessStartedUtcTicks == other.ProcessStartedUtcTicks &&
+    public bool SameSettings(AppleMusicQualitySnapshot? other) => other is not null &&
         Streaming == other.Streaming && Download == other.Download && LosslessEnabled == other.LosslessEnabled;
+
+    // For a single write (preview, mutation and read-back), the process must also match.
+    public bool SameQualityState(AppleMusicQualitySnapshot? other) => other is not null &&
+        ProcessId == other.ProcessId && ProcessStartedUtcTicks == other.ProcessStartedUtcTicks && SameSettings(other);
 }
 
 public sealed class AppleMusicQualityPreview

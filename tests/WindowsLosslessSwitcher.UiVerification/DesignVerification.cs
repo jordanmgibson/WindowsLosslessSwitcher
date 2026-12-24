@@ -94,6 +94,8 @@ internal static class DesignVerification
         // Construction checks only whether recovery evidence exists. Do not invoke any
         // button: those explicit user actions start Apple Music preference operations.
         var quality = new AppleMusicQualityWindow();
+        if (!quality.FontFamily.Equals(quality.FindResource("Nocturne.FontFamily")))
+            throw new Exception("Quality dialog did not load the Nocturne font.");
         var root = (FrameworkElement)quality.Content;
         foreach (var width in new[] { 440d, 540d })
         {

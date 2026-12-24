@@ -7,7 +7,6 @@
   <StackPanel>
     <TextBlock Text="Switching" FontSize="{StaticResource Nocturne.FontSize.Heading}" FontWeight="SemiBold" TextWrapping="Wrap" />
     <TextBlock Margin="0,8,0,12" Text="Match the output device to each track’s audio format." TextWrapping="Wrap" Foreground="{DynamicResource Nocturne.Brush.Text55}" />
-    <Button Margin="0,0,0,12" HorizontalAlignment="Left" Content="Apple Music quality preferences" Click="OpenAppleMusicQuality" Style="{StaticResource Nocturne.Button.Ghost}" />
     <TextBlock Text="Output device" Style="{StaticResource Nocturne.Kicker}" TextWrapping="Wrap" />
     <Border Style="{StaticResource Nocturne.SettingsGroup}">
       <StackPanel>
@@ -135,6 +134,12 @@
             <Button Margin="0,12,0,0" HorizontalAlignment="Left" Command="{Binding RestoreOriginalFormatCommand}" Content="Restore original format" Style="{StaticResource Nocturne.Button.Ghost}" />
           </StackPanel>
         </Border>
+      </StackPanel>
+    </Expander>
+    <Expander Margin="0,0,0,16" Header="Experimental Apple Music settings" Foreground="{DynamicResource Nocturne.Brush.Text}">
+      <StackPanel Margin="0,12,0,0">
+        <TextBlock Text="Requires the English Apple Music Settings → Playback page." TextWrapping="Wrap" Foreground="{DynamicResource Nocturne.Brush.Text55}" />
+        <Button Margin="0,8,0,0" HorizontalAlignment="Left" Content="Apple Music quality preferences" Click="OpenAppleMusicQuality" Style="{StaticResource Nocturne.Button.Ghost}" />
       </StackPanel>
     </Expander>
   </StackPanel>

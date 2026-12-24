@@ -3,10 +3,10 @@
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  Title="Apple Music quality" Width="540" Height="610" MinWidth="440" MinHeight="480"
  Background="{DynamicResource Nocturne.Brush.Ground}" Foreground="{DynamicResource Nocturne.Brush.Text}"
- FontFamily="Segoe UI" WindowStartupLocation="CenterOwner">
+ FontFamily="{StaticResource Nocturne.FontFamily}" WindowStartupLocation="CenterOwner">
  <ScrollViewer VerticalScrollBarVisibility="Auto">
  <StackPanel Margin="24">
-  <TextBlock Text="Apple Music quality" FontSize="24" FontWeight="SemiBold"/>
+  <TextBlock Text="Apple Music quality" FontSize="{StaticResource Nocturne.FontSize.Heading}" FontWeight="SemiBold"/>
   <TextBlock Margin="0,12,0,16" TextWrapping="Wrap" Text="Open Apple Music’s Settings → Playback and leave its window unminimized. These controls currently require English labels and Lossless audio enabled."/>
   <TextBlock Text="Streaming quality"/>
   <ComboBox x:Name="StreamingChoice" Margin="0,6,0,8" AutomationProperties.Name="Streaming quality"/>

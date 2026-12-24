@@ -28,7 +28,7 @@ The app lives in the system tray and stays out of the way. It is an independent 
 
 ### Experimental Apple Music quality controls
 
-Open **Settings > Switching > Apple Music quality preferences** to inspect Apple's
+Open **Settings > Switching > Experimental Apple Music settings > Apple Music quality preferences** to inspect Apple's
 separate Streaming and Download quality selectors. Open Apple Music's **Settings >
 Playback** first and leave its window visible and unminimized. This adapter currently
 requires exact English control labels, the installed Microsoft Store Apple Music
@@ -43,8 +43,11 @@ restores the recorded original state and removes it only after verification. To 
 the verified settings, select **Keep verified changes**; it verifies the expected state
 again and removes the journal without changing Apple's settings. You can then edit the
 other selector independently. Another change is blocked while that journal exists,
-and restoration or acceptance refuses intervening settings or process changes. Do not
-delete recovery evidence to bypass a failed check.
+even if Apple Music restarts. Reopen its Playback page: Keep requires both selectors
+and the Lossless toggle to match the expected values. Restore accepts either the
+expected or already-restored values. A different combination is left untouched.
+If the process changes during an individual write, the write fails verification;
+do not delete recovery evidence to bypass a failed check.
 
 UI Automation runs in a separate child process with a 20-second deadline and bounded
 termination checks. Provider failures, cancellation, ambiguous controls, and timeouts

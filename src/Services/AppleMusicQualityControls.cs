@@ -68,18 +68,12 @@ public sealed class AppleMusicQualityControls
         if (!_previews.Remove(preview))
             throw new InvalidOperationException("Inspect and preview this change again before applying it.");
         if (HasRecoveryJournal)
-            throw new InvalidOperationException("A quality recovery journal exists. Restore it before another change.");
+            throw new InvalidOperationException("A quality recovery journal exists. Keep or restore it before another change.");
         var current = await ReadAsync(cancellationToken).ConfigureAwait(false);
         RequireSame(current, preview.Before, "Quality settings changed after preview. Preview the change again.");
         if (!preview.ChangesSettings) return current;
         var recovery = new Recovery(1, preview.Before, preview.Expected, preview.Target);
-        // CreateNew and Flush(true) preserve the original state before any UI mutation. Partial or
-        // damaged journals are deliberately never ignored, overwritten, or automatically deleted.
-        using (var file = new FileStream(_journalPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-        {
-            JsonSerializer.Serialize(file, recovery, JsonOptions);
-            file.Flush(true);
-        }
+        PublishJournal(_journalPath, stream => JsonSerializer.Serialize(stream, recovery, JsonOptions));
         cancellationToken.ThrowIfCancellationRequested();
         var after = await ExecuteAsync(new(preview.Before, preview.Expected, preview.Target, _journalPath), cancellationToken).ConfigureAwait(false);
         RequireSame(after, preview.Expected, "Quality read-back differed from the preview. Recovery journal retained.");
@@ -91,12 +85,15 @@ public sealed class AppleMusicQualityControls
         {
             var recovery = ReadRecoveryJournal();
             var current = await ReadAsync(cancellationToken).ConfigureAwait(false);
-            if (!current.SameQualityState(recovery.Before) && !current.SameQualityState(recovery.Expected))
-                throw new InvalidOperationException("Quality settings or the Apple Music process changed outside this operation; journal retained for review.");
-            if (!current.SameQualityState(recovery.Before))
+            if (!current.SameSettings(recovery.Before) && !current.SameSettings(recovery.Expected))
+                throw new InvalidOperationException("Quality settings changed outside this operation; journal retained for review.");
+            if (!current.SameSettings(recovery.Before))
             {
-                current = await ExecuteAsync(new(current, recovery.Before, recovery.Target, _journalPath), cancellationToken).ConfigureAwait(false);
-                RequireSame(current, recovery.Before, "Restored quality read-back did not match; journal retained.");
+                // Recover values, not the old PID. Pin this new write to the process just inspected.
+                var restoreTo = WithTarget(current, recovery.Target, recovery.Target == AppleMusicQualityTarget.Streaming
+                    ? recovery.Before.Streaming : recovery.Before.Download);
+                current = await ExecuteAsync(new(current, restoreTo, recovery.Target, _journalPath), cancellationToken).ConfigureAwait(false);
+                RequireSame(current, restoreTo, "Restored quality read-back did not match; journal retained.");
             }
             cancellationToken.ThrowIfCancellationRequested();
             File.Delete(_journalPath);
@@ -109,12 +106,34 @@ public sealed class AppleMusicQualityControls
         {
             var recovery = ReadRecoveryJournal();
             var current = await ReadAsync(cancellationToken).ConfigureAwait(false);
-            RequireSame(current, recovery.Expected,
-                "Quality settings or the Apple Music process no longer match the verified change; journal retained for review.");
+            if (!current.SameSettings(recovery.Expected))
+                throw new InvalidOperationException("Quality settings no longer match the verified change; journal retained for review.");
             cancellationToken.ThrowIfCancellationRequested();
             File.Delete(_journalPath);
             return current;
         }, cancellationToken);
+
+    // Publish only complete journals. Never replace an existing recovery record. A crash before
+    // the same-directory rename may leave an unused .tmp file but cannot block the next Apply.
+    internal static void PublishJournal(string path, Action<Stream> serialize)
+    {
+        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        try
+        {
+            using (file)
+            {
+                serialize(file);
+                file.Flush(flushToDisk: true);
+            }
+            File.Move(temp, path, overwrite: false);
+        }
+        finally
+        {
+            // Failure to remove an unpublished temp file must not hide the original IO error.
+            try { File.Delete(temp); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
 
     private Recovery ReadRecoveryJournal()
     {
@@ -310,6 +329,31 @@ public sealed class AppleMusicQualityControls
         }
     }
 
+    internal static void ValidateJournaledWrite(AppleMusicQualityWorkerRequest request)
+    {
+        if (request.Before is null || request.Expected is null || request.Target is null)
+            throw new InvalidOperationException("Incomplete quality mutation request.");
+        ValidateSnapshot(request.Before);
+        ValidateSnapshot(request.Expected);
+        ValidateTarget(request.Target.Value);
+        if (!request.Before.LosslessEnabled || !request.Expected.LosslessEnabled ||
+            !WithTarget(request.Before, request.Target.Value, request.Target == AppleMusicQualityTarget.Streaming ? request.Expected.Streaming : request.Expected.Download)
+                .SameQualityState(request.Expected))
+            throw new InvalidOperationException("Quality worker can change only one selector while Lossless audio is enabled.");
+        // Even a directly invoked internal worker must have a valid, durable recovery record.
+        if (request.JournalPath is null || !Path.IsPathFullyQualified(request.JournalPath) ||
+            !File.Exists(request.JournalPath) || new FileInfo(request.JournalPath).Length > 16384)
+            throw new InvalidOperationException("A valid quality journal is required before a selector write.");
+        Recovery recovery;
+        using (var file = File.OpenRead(request.JournalPath))
+            recovery = JsonSerializer.Deserialize<Recovery>(file, JsonOptions) ?? throw new InvalidOperationException("Missing quality journal.");
+        ValidateRecovery(recovery);
+        var applying = request.Before.SameQualityState(recovery.Before) && request.Expected.SameQualityState(recovery.Expected);
+        var restoring = request.Before.SameSettings(recovery.Expected) && request.Expected.SameSettings(recovery.Before);
+        if (request.Target != recovery.Target || (!applying && !restoring))
+            throw new InvalidOperationException("Quality mutation does not match its recovery journal.");
+    }
+
     private sealed class PlaybackPage
     {
         private readonly nint _window;
@@ -353,25 +397,7 @@ public sealed class AppleMusicQualityControls
             if (request.Before is null && request.Expected is null && request.Target is null) return before;
             if (request.Before is null || request.Expected is null || request.Target is null)
                 throw new InvalidOperationException("Incomplete quality mutation request.");
-            ValidateSnapshot(request.Before);
-            ValidateSnapshot(request.Expected);
-            ValidateTarget(request.Target.Value);
-            if (!request.Before.LosslessEnabled || !request.Expected.LosslessEnabled ||
-                !WithTarget(request.Before, request.Target.Value, request.Target == AppleMusicQualityTarget.Streaming ? request.Expected.Streaming : request.Expected.Download)
-                    .SameQualityState(request.Expected))
-                throw new InvalidOperationException("Quality worker can change only one selector while Lossless audio is enabled.");
-            // Even a directly invoked internal worker must have a valid, durable recovery record.
-            if (request.JournalPath is null || !Path.IsPathFullyQualified(request.JournalPath) ||
-                !File.Exists(request.JournalPath) || new FileInfo(request.JournalPath).Length > 16384)
-                throw new InvalidOperationException("A valid quality journal is required before a selector write.");
-            Recovery recovery;
-            using (var file = File.OpenRead(request.JournalPath))
-                recovery = JsonSerializer.Deserialize<Recovery>(file, JsonOptions) ?? throw new InvalidOperationException("Missing quality journal.");
-            ValidateRecovery(recovery);
-            var applying = request.Before.SameQualityState(recovery.Before) && request.Expected.SameQualityState(recovery.Expected);
-            var restoring = request.Before.SameQualityState(recovery.Expected) && request.Expected.SameQualityState(recovery.Before);
-            if (request.Target != recovery.Target || (!applying && !restoring))
-                throw new InvalidOperationException("Quality mutation does not match its recovery journal.");
+            ValidateJournaledWrite(request);
             RequireSame(before, request.Before, "Quality settings or process changed before the write. Journal retained.");
             var name = request.Target == AppleMusicQualityTarget.Streaming ? "Streaming" : "Download";
             var label = request.Target == AppleMusicQualityTarget.Streaming ? request.Expected.Streaming : request.Expected.Download;
