@@ -136,5 +136,11 @@
         </Border>
       </StackPanel>
     </Expander>
+    <Expander Margin="0,0,0,16" Header="Experimental Apple Music settings" Foreground="{DynamicResource Nocturne.Brush.Text}">
+      <StackPanel Margin="0,12,0,0">
+        <TextBlock Text="Requires the English Apple Music Settings → Playback page." TextWrapping="Wrap" Foreground="{DynamicResource Nocturne.Brush.Text55}" />
+        <Button Margin="0,8,0,0" HorizontalAlignment="Left" Content="Apple Music quality preferences" Click="OpenAppleMusicQuality" Style="{StaticResource Nocturne.Button.Ghost}" />
+      </StackPanel>
+    </Expander>
   </StackPanel>
 </UserControl>
