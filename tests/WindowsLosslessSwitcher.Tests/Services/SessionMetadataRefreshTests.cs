@@ -36,7 +36,7 @@ public sealed class SessionMetadataRefreshTests
             // Models either GSMTC media-properties or playback-info read failing once.
             if (++reads == 1) throw new COMException("Session not ready");
             return Task.FromResult(CreateTrack("Recovered"));
-        }, (track, token) => Publish(source, track, token), (_, _) => failures++);
+        }, (track, token) => Publish(source, refresh, track, token), (_, _) => failures++, requestPlaybackResume: true);
 
         Assert.Equal(2, reads);
         Assert.Equal(1, failures);
@@ -58,7 +58,7 @@ public sealed class SessionMetadataRefreshTests
         {
             reads++;
             return Task.FromResult(CreateTrack("Immediate"));
-        }, (track, token) => Publish(source, track, token), (_, _) => throw new InvalidOperationException("Unexpected failure"));
+        }, (track, token) => Publish(source, refresh, track, token), (_, _) => throw new InvalidOperationException("Unexpected failure"));
 
         Assert.True(task.IsCompletedSuccessfully);
         Assert.Equal(1, reads);
@@ -92,7 +92,7 @@ public sealed class SessionMetadataRefreshTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task NewMetadataCallback_CancelsPendingRetryOrInFlightRead(bool failFirstRead)
+    public async Task MetadataSupersedingPlaying_PublishesNewestTrackAndDeliversResumeOnlyOnce(bool failFirstRead)
     {
         await using var source = CreateSource();
         var blocked = new TaskCompletionSource<TrackSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -108,22 +108,33 @@ public sealed class SessionMetadataRefreshTests
         var resumed = 0;
         source.TrackChanged += (_, track) => published.Add(track.Title);
         source.PlaybackResumed += (_, _) => resumed++;
+        // Prime the same track: the winning media-properties callback will not raise
+        // TrackChanged, so it must deliver the pending resume independently.
+        await refresh.RefreshAsync(session, _ => Task.FromResult(CreateTrack("New")),
+            (track, token) => Publish(source, refresh, track, token), (_, _) => { });
+        Assert.Equal(["New"], published);
+        Assert.Equal(0, resumed);
+        published.Clear();
         var oldReads = 0;
         var old = refresh.RefreshAsync(session, _ =>
         {
             oldReads++;
             return failFirstRead ? Task.FromException<TrackSnapshot>(new COMException("Not ready")) : blocked.Task;
-        }, (track, token) => Publish(source, track, token), (_, _) => { });
+        }, (track, token) => Publish(source, refresh, track, token), (_, _) => { }, requestPlaybackResume: true);
         if (failFirstRead) await retryStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         await refresh.RefreshAsync(session, _ => Task.FromResult(CreateTrack("New")),
-            (track, token) => Publish(source, track, token), (_, _) => { });
+            (track, token) => Publish(source, refresh, track, token), (_, _) => { });
         blocked.TrySetResult(CreateTrack("Old")); // The native provider may ignore cancellation.
         await old.WaitAsync(TimeSpan.FromSeconds(5));
 
         Assert.Equal(1, oldReads);
-        Assert.Equal(["New"], published);
+        Assert.Empty(published);
         Assert.Equal("New", source.GetSessionSnapshot().Title);
+        Assert.Equal(1, resumed);
+        // Later metadata is not another resume, even when it describes a Playing session.
+        await refresh.RefreshAsync(session, _ => Task.FromResult(CreateTrack("New")),
+            (track, token) => Publish(source, refresh, track, token), (_, _) => { });
         Assert.Equal(1, resumed);
     }
 
@@ -138,7 +149,7 @@ public sealed class SessionMetadataRefreshTests
         refresh.SetSession(session);
         var blocked = new TaskCompletionSource<TrackSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
         var read = refresh.RefreshAsync(session, _ => blocked.Task,
-            (track, token) => Publish(source, track, token), (_, _) => { });
+            (track, token) => Publish(source, refresh, track, token), (_, _) => { });
         if (dispose) refresh.Dispose(); else refresh.SetSession(null);
         blocked.SetResult(CreateTrack("Old"));
         await read.WaitAsync(TimeSpan.FromSeconds(5));
@@ -147,7 +158,7 @@ public sealed class SessionMetadataRefreshTests
         {
             staleReadCalls++;
             return Task.FromResult(CreateTrack("Stale callback"));
-        }, (track, token) => Publish(source, track, token), (_, _) => { });
+        }, (track, token) => Publish(source, refresh, track, token), (_, _) => { });
 
         Assert.Equal(0, staleReadCalls);
         Assert.Null(source.GetSessionSnapshot().Title);
@@ -161,16 +172,64 @@ public sealed class SessionMetadataRefreshTests
         var session = new object();
         refresh.SetSession(session);
         var blocked = new TaskCompletionSource<TrackSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resumes = 0;
+        source.PlaybackResumed += (_, _) => resumes++;
         var old = refresh.RefreshAsync(session, _ => blocked.Task,
-            (track, token) => Publish(source, track, token), (_, _) => { });
+            (track, token) => Publish(source, refresh, track, token), (_, _) => { }, requestPlaybackResume: true);
         refresh.SetSession(null);
         refresh.SetSession(session);
         await refresh.RefreshAsync(session, _ => Task.FromResult(CreateTrack("New lifetime")),
-            (track, token) => Publish(source, track, token), (_, _) => { });
+            (track, token) => Publish(source, refresh, track, token), (_, _) => { });
         blocked.SetResult(CreateTrack("Old lifetime"));
         await old.WaitAsync(TimeSpan.FromSeconds(5));
 
         Assert.Equal("New lifetime", source.GetSessionSnapshot().Title);
+        Assert.Equal(0, resumes);
+    }
+
+    [Fact]
+    public async Task ReentrantMetadataRefresh_ClaimsResumeOnNewestTrack()
+    {
+        await using var source = CreateSource();
+        using var refresh = new SessionMetadataRefresh();
+        var session = new object();
+        refresh.SetSession(session);
+        var resumes = new List<string?>();
+        source.PlaybackResumed += (_, _) => resumes.Add(source.GetSessionSnapshot().Title);
+        source.TrackChanged += (_, track) =>
+        {
+            if (track.Title == "Old")
+            {
+                var newer = refresh.RefreshAsync(session, _ => Task.FromResult(CreateTrack("New")),
+                    (updated, token) => Publish(source, refresh, updated, token), (_, _) => { });
+                Assert.True(newer.IsCompletedSuccessfully);
+            }
+        };
+        await refresh.RefreshAsync(session, _ => Task.FromResult(CreateTrack("Old")),
+            (track, token) => Publish(source, refresh, track, token), (_, _) => { }, requestPlaybackResume: true);
+
+        Assert.Equal(["New"], resumes);
+    }
+
+    [Fact]
+    public async Task NonPlayingCallback_ClearsPendingResumeBeforeSupersedingMetadata()
+    {
+        await using var source = CreateSource();
+        using var refresh = new SessionMetadataRefresh();
+        var session = new object();
+        refresh.SetSession(session);
+        var resumes = 0;
+        source.PlaybackResumed += (_, _) => resumes++;
+        var blocked = new TaskCompletionSource<TrackSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var playing = refresh.RefreshAsync(session, _ => blocked.Task,
+            (track, token) => Publish(source, refresh, track, token), (_, _) => { }, requestPlaybackResume: true);
+        refresh.ClearPlaybackResume(session);
+        await refresh.RefreshAsync(session, _ => Task.FromResult(CreateTrack("New")),
+            (track, token) => Publish(source, refresh, track, token), (_, _) => { });
+        blocked.SetResult(CreateTrack("Old"));
+        await playing.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("New", source.GetSessionSnapshot().Title);
+        Assert.Equal(0, resumes);
     }
 
     [Fact]
@@ -194,11 +253,11 @@ public sealed class SessionMetadataRefreshTests
         Assert.False(source.GetArtworkSnapshot().HasArtwork);
     }
 
-    private static void Publish(AppleMusicTrackSource source, TrackSnapshot track, CancellationToken token)
+    private static void Publish(AppleMusicTrackSource source, SessionMetadataRefresh refresh, TrackSnapshot track, CancellationToken token)
     {
         var publication = source.ProcessResolvedSnapshotAsync(track, SessionSnapshot(track),
             _ => Task.FromResult(MediaArtworkSnapshot.CreateUnavailable()), true, "session-attached", 0, token,
-            notifyPlaybackResumed: true);
+            takePlaybackResume: refresh.TryTakePlaybackResume);
         Assert.True(publication.IsCompletedSuccessfully);
     }
 

@@ -9,10 +9,13 @@ internal sealed class SessionMetadataRefresh : IDisposable
     private static readonly TimeSpan[] RetryDelays =
     [TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(250), TimeSpan.FromMilliseconds(500)];
 
+    internal static int MaxReadAttempts => RetryDelays.Length + 1;
+
     private readonly object _sync = new();
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
     private object? _session;
     private CancellationTokenSource? _current;
+    private bool _resumePending;
     private bool _disposed;
 
     internal SessionMetadataRefresh(Func<TimeSpan, CancellationToken, Task>? delay = null)
@@ -23,6 +26,7 @@ internal sealed class SessionMetadataRefresh : IDisposable
         lock (_sync)
         {
             _session = session;
+            _resumePending = false;
             CancelCurrent();
         }
     }
@@ -31,13 +35,15 @@ internal sealed class SessionMetadataRefresh : IDisposable
         object session,
         Func<CancellationToken, Task<T>> read,
         Action<T, CancellationToken> publish,
-        Action<Exception, int> readFailed)
+        Action<Exception, int> readFailed,
+        bool requestPlaybackResume = false)
     {
         CancellationTokenSource refresh;
         CancellationToken token;
         lock (_sync)
         {
             if (_disposed || !ReferenceEquals(_session, session)) return;
+            _resumePending |= requestPlaybackResume;
             CancelCurrent();
             _current = refresh = new CancellationTokenSource();
             token = refresh.Token;
@@ -84,12 +90,33 @@ internal sealed class SessionMetadataRefresh : IDisposable
         }
     }
 
+    // Claim only at delivery, after publishing track metadata. A TrackChanged handler
+    // can synchronously start another refresh before the first publisher reaches this point.
+    internal bool TryTakePlaybackResume(CancellationToken token)
+    {
+        lock (_sync)
+        {
+            if (!_resumePending || token.IsCancellationRequested || _current?.Token != token) return false;
+            _resumePending = false;
+            return true;
+        }
+    }
+
+    internal void ClearPlaybackResume(object session)
+    {
+        lock (_sync)
+        {
+            if (ReferenceEquals(_session, session)) _resumePending = false;
+        }
+    }
+
     public void Dispose()
     {
         lock (_sync)
         {
             _disposed = true;
             _session = null;
+            _resumePending = false;
             CancelCurrent();
         }
     }

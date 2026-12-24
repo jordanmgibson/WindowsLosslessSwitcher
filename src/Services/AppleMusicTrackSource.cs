@@ -501,6 +501,7 @@ public sealed class AppleMusicTrackSource : ITrackSource, IMediaTransportControl
             return;
         }
 
+        _metadataRefresh.ClearPlaybackResume(sender);
         UpdateSessionFromPlaybackInfo(sender);
     }
 
@@ -533,10 +534,11 @@ public sealed class AppleMusicTrackSource : ITrackSource, IMediaTransportControl
                     callbackStopwatch.ElapsedMilliseconds,
                     cancellation,
                     token => ReadArtworkFreshAsync(session, token),
-                    notifyPlaybackResumed);
+                    _metadataRefresh.TryTakePlaybackResume);
             },
             (ex, attempt) => _logger.Warn(
-                $"Failed to read Apple Music session metadata ({reason}, attempt {attempt}/4): {ex.Message}"));
+                $"Failed to read Apple Music session metadata ({reason}, attempt {attempt}/{SessionMetadataRefresh.MaxReadAttempts}): {ex.Message}"),
+            requestPlaybackResume: notifyPlaybackResumed);
     }
 
     // GSMTC's thumbnail often lags a track change: the media-properties callback for the NEW
@@ -556,7 +558,7 @@ public sealed class AppleMusicTrackSource : ITrackSource, IMediaTransportControl
         long callbackLatencyMs,
         CancellationToken cancellationToken,
         Func<CancellationToken, Task<MediaArtworkSnapshot>>? artworkRetryLoader = null,
-        bool notifyPlaybackResumed = false)
+        Func<CancellationToken, bool>? takePlaybackResume = null)
     {
         if (cancellationToken.IsCancellationRequested) return;
         if (publishTrackSnapshot)
@@ -573,7 +575,8 @@ public sealed class AppleMusicTrackSource : ITrackSource, IMediaTransportControl
         // Production calls this synchronously inside the refresh publication guard. A
         // canceled old Playing callback must not consume a newer deferred track. Check
         // again because a TrackChanged listener can invalidate the refresh reentrantly.
-        if (notifyPlaybackResumed && !cancellationToken.IsCancellationRequested &&
+        // A current non-Playing snapshot also consumes a superseded Playing intent.
+        if (takePlaybackResume?.Invoke(cancellationToken) == true &&
             sessionSnapshot.PlaybackStatus == MediaTransportPlaybackStatus.Playing)
         {
             PlaybackResumed?.Invoke(this, EventArgs.Empty);
